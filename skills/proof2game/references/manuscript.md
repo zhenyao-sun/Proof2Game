@@ -52,6 +52,12 @@ checks declaration order, first direct use, scope and cycles in the visible stru
 It cannot find a mathematical dependency left implicit in the text or determine
 whether a proof establishes its paired statement. Reviewers check those questions.
 
+The initial author and the Fixer choose how to organize their working drafts.
+The decomposition Reviewer looks for a nontrivial intermediate conclusion that the
+submitted Proof establishes explicitly or implicitly. The existing derivation must
+support a separate statement and proof of that conclusion, and a later step in the
+same argument must use it directly. [Proof gates in order](workers.md#proof-gates-in-order)
+
 ## Repairing legacy theorem layout
 
 When a Reviewer finds prose inside a legacy theorem, the Fixer can use

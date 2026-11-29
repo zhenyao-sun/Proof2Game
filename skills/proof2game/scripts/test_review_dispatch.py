@@ -164,6 +164,23 @@ class ReviewDispatchTest(unittest.TestCase):
         self.assertIn("surrounding_heading names the enclosing section or proof node", message)
         self.assertIn("statement_navigation describes this Statement", message)
 
+    def test_decomposition_dispatch_limits_review_to_the_submitted_argument(self):
+        self.append_component("lower-bound-proof.tex", "DEPENDENCY_PROOF_CANARY")
+        packet = review_dispatch.build_packet(self.main, self.action("main-proof", "decomposition"), cutoff=CUTOFF)
+        self.assertTrue(packet["source_blind"])
+        self.assertEqual(packet["paired_statement"]["id"], "main")
+        self.assertEqual([row["id"] for row in packet["direct_statement_interfaces"]], ["lower-bound"])
+        for excluded in ("DEPENDENCY_PROOF_CANARY", "EXTERNAL_CITATION_CANARY", "PREVIOUS_FINDING_CANARY",
+                         "TARGET_FILE_CANARY", "EXACT_THEOREM_JUDGMENT_CANARY", CUTOFF):
+            self.assertNotIn(excluded, json.dumps(packet))
+        message = review_dispatch.worker_prompt(packet, self.scratch / "gate.json", "sha256")
+        for instruction in ("explicit or implicit", "proved using the existing derivation",
+                            "in evidence identify the later step that directly uses it",
+                            "If you identify no such conclusion, return pass", "several substantive inferences",
+                            "would arise only from rewriting the proof or taking a different route",
+                            "Use only the detached packet"):
+            self.assertIn(instruction, message)
+
     def test_external_lookup_requires_a_gate_specific_reason(self):
         for gate in ("sources", "reuse"):
             with self.subTest(gate=gate):

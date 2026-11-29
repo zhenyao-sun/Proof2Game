@@ -87,9 +87,13 @@ BY_COMPONENT = {
     ),
     ("proof", "expression"): "Check the expression, readable mathematics and necessary navigation in this Proof.",
     ("proof", "decomposition"): (
-        "Check whether the mathematical stages, key reductions, intermediate claims and actual dependencies are legible. "
-        "If needed, identify a meaningful claim to extract as a separate Statement, Proof and proof node. "
-        "Length and formatting alone do not determine decomposition."
+        "Judge the submitted argument. Return nonpass if you identify a specific nontrivial intermediate conclusion, "
+        "explicit or implicit, that can be stated separately and proved using the existing derivation, and that a later "
+        "step directly uses. In location identify the passage establishing it, in issue state the conclusion, and in "
+        "evidence identify the later step that directly uses it. This applies even to a short, clear and correct Proof. "
+        "If you identify no such conclusion, return pass. A Proof may contain several substantive inferences, use "
+        "multiple established premises or include direct mechanical calculations. Disregard auxiliary claims that "
+        "would arise only from rewriting the proof or taking a different route."
     ),
     ("proof", "mathematics"): (
         "Take the paired Statement as the exact obligation. Check every nontrivial inference, including actual "

@@ -79,8 +79,9 @@ class Ledger(unittest.TestCase):
                     {"id": ref, "sha256": digest, "locator": location, "reason": "Synthetic theorem judgment."}
                     for ref, digest, location in keys
                 ])
+        fields.setdefault("evidence", f"synthetic {verdict} fixture")
         return self.change("result", verdict=verdict, token=action["token"], snapshot_digest=action["snapshot_digest"],
-                           session=action["identity"]["session"], evidence=f"synthetic {verdict} fixture", **fields)
+                           session=action["identity"]["session"], **fields)
 
     def pass_component(self, cid):
         while self.actions(role="reviewer", component=cid):
@@ -363,6 +364,159 @@ class Ledger(unittest.TestCase):
         self.assertIsNone(fresh["identity"])
         self.result(fresh, "pass")
         self.assertEqual(self.action(component="main")["gate"], "self_contained")
+
+    def test_decomposition_receipts_for_terminal_deductions_and_an_implicit_split(self):
+        main = self.task / "main.tex"
+        main.write_text(main.read_text().replace("lower-bound", "kernel").replace("{Positivity}", "{Linear system}")
+                        .replace("{A nonnegative square}", "{Kernel}"))
+        bodies = self.task / "components"
+        (bodies / "setting.tex").write_text(
+            r"Let \(A\) be a real \(n\times n\) matrix with \(A^\top A=I_n\) and \(\det A=-1\). "
+            r"Fix \(b\in\mathbb R^n\).")
+        (bodies / "main.tex").write_text(r"\begin{MSresult}The system \(Ax=b\) has exactly one solution.\end{MSresult}")
+        (bodies / "kernel.tex").write_text(r"\begin{MSresult}The kernel of \(A\) is trivial.\end{MSresult}")
+        (bodies / "kernel-proof.tex").write_text(
+            r"For \(Ax=0\), we have \(x=A^\top A x=A^\top 0=0\). "
+            r"Independently, the determinant criterion applied to \(\det A=-1\) gives the same conclusion.")
+        (bodies / "main-proof.tex").write_text(
+            r"By rank--nullity and Lemma~\ref{ms:kernel}, expand \(b\) in the columns of \(A\). "
+            r"Its coefficients solve the system, and the lemma gives uniqueness.")
+        (self.task / "original.md").write_text(
+            "An alternative proof first shows that every complex eigenvalue has modulus one.\n")
+
+        self.init()
+        self.change("advance")
+        self.pass_component("setting")
+        self.pass_component("main")
+        self.change("advance")
+        self.result(self.action(role="explorer"), "no-change")
+        self.change("advance")
+        self.pass_component("kernel")
+
+        terminal = self.until_gate("kernel-proof", "decomposition")
+        with patch.object(review_dispatch.tempfile, "gettempdir", return_value=str(self.project)):
+            dispatch = review_dispatch.prepare(self.task, terminal["token"])
+        packet = state.read_json(Path(dispatch["path"]))
+        self.assertIn("determinant criterion", packet["current_text"])
+        self.assertNotIn(b"eigenvalue", state.json_bytes(packet))
+        self.assertEqual(dispatch["session"], terminal["identity"]["session"])
+        receipt = {key: packet[key] for key in ("component", "gate", "token", "snapshot_digest")}
+        receipt.update(packet_sha256=dispatch["sha256"], verdict="pass",
+                       evidence="Both deductions establish the paired conclusion directly. "
+                                "Neither supplies an intermediate result used by the other.")
+        self.data = review_dispatch.accept_receipt(self.task, terminal["token"], dispatch["session"], receipt)
+        self.assertEqual(self.action(component="kernel-proof")["gate"], "self_contained")
+        self.pass_component("kernel-proof")
+
+        reviewer = self.until_gate("main-proof", "decomposition")
+        finding = {"location": "The invocation of rank-nullity in the first sentence of main-proof.",
+                   "issue": "The columns of A span the codomain.",
+                   "evidence": "Expanding the arbitrary right-hand side b in the columns directly uses that fact."}
+        self.result(reviewer, "nonpass", **finding)
+        self.assertFalse(self.actions(component="main-proof"))
+        self.result(self.action(role="batcher"), "complete", issue_ids=[reviewer["token"]])
+        issue = self.action(role="fixer")["issues"][reviewer["token"]]
+        self.assertEqual({key: issue[key] for key in finding}, finding)
+
+    def test_explicit_decomposition_finding_splits_a_chain_and_restarts_review(self):
+        main = self.task / "main.tex"
+        main.write_text(main.read_text().replace("{Positivity}", "{Extrema}")
+                        .replace("{A nonnegative square}", "{Minimum}"))
+        bodies = self.task / "components"
+        (bodies / "setting.tex").write_text(
+            r"Let \(K\subset\mathbb R\) be compact with \(0\in K\). "
+            r"Let \(f:K\to[0,\infty)\) be continuous with \(f(0)=0\).")
+        (bodies / "main.tex").write_text(r"\begin{MSresult}The function \(f\) attains both extrema.\end{MSresult}")
+        (bodies / "lower-bound.tex").write_text(
+            r"\begin{MSresult}The function \(f\) attains its minimum at zero.\end{MSresult}")
+        (bodies / "lower-bound-proof.tex").write_text(r"For \(x\in K\), \(f(x)-f(0)=f(x)-0=f(x)\ge0\).")
+        (bodies / "main-proof.tex").write_text(
+            r"The continuous image \(f(K)\) is compact. "
+            r"A nonempty compact subset of the line has a greatest element, so \(f\) attains a maximum. "
+            r"Lemma~\ref{ms:lower-bound} supplies the minimum.")
+
+        self.init()
+        self.change("advance")
+        self.pass_component("setting")
+        self.pass_component("main")
+        self.change("advance")
+        self.result(self.action(role="explorer"), "no-change")
+        self.change("advance")
+        self.pass_component("lower-bound")
+        calculation = self.until_gate("lower-bound-proof", "decomposition")
+        self.result(calculation, "pass", evidence="Substituting f(0)=0 directly gives the minimum inequality.")
+        self.pass_component("lower-bound-proof")
+
+        reviewer = self.until_gate("main-proof", "decomposition")
+        finding = {"location": "First sentence of main-proof", "issue": "Extract compactness of f(K).",
+                   "evidence": "The second sentence uses compactness to obtain a greatest element."}
+        self.result(reviewer, "nonpass", **finding)
+        self.assertFalse(self.actions(component="main-proof"))
+        issue_id = reviewer["token"]
+        self.result(self.action(role="batcher"), "complete", issue_ids=[issue_id])
+        fixer = self.action(role="fixer")
+        for field, value in finding.items():
+            self.assertEqual(fixer["issues"][issue_id][field], value)
+
+        staged = self.staged()
+        assembly = staged / "main.tex"
+        maximum = r"\MSstatement{maximum}{components/maximum.tex}{maximum-proof}{Lemma}{}"
+        subtree = r"""\MSnode{maximum}{}
+\MSstatement{image}{components/image.tex}{image-proof}{Lemma}{}
+\MScomponent{maximum-proof}{proof}{components/maximum-proof.tex}{maximum}{}{}
+\MSnode{image}{}
+\MScomponent{image-proof}{proof}{components/image-proof.tex}{image}{}{}
+\MSendnode
+\MSendnode
+"""
+        parent_proof = r"\MScomponent{main-proof}"
+        root_end = "\\MSendnode\n\n\\begin{bibdiv}"
+        declarations = assembly.read_text().replace(parent_proof, maximum + "\n" + parent_proof)
+        assembly.write_text(declarations.replace(root_end, subtree + root_end))
+        repairs = {
+            "image": r"\begin{MSresult}The image \(f(K)\) is compact.\end{MSresult}",
+            "image-proof": r"It is the continuous image of the compact space \(K\).",
+            "maximum": r"\begin{MSresult}The function \(f\) attains its maximum.\end{MSresult}",
+            "maximum-proof": r"By Lemma~\ref{ms:image}, the nonempty image is compact, so it has a greatest element.",
+            "main-proof": r"Lemmas~\ref{ms:lower-bound} and~\ref{ms:maximum} give the two extrema.",
+        }
+        for cid, body in repairs.items():
+            (staged / "components" / f"{cid}.tex").write_text(body)
+        self.result(fixer, "candidate", **self.proposal(staged),
+                    issues={issue_id: {"status": "fixed", "evidence": "Separated the image and maximum lemmas."}})
+        self.change("apply-candidate", changes={"main-proof": {"meaning": "substantive",
+                                                               "meaning_evidence": "Now combines two proved extrema."}},
+                    target_meaning_evidence="The target still asserts attainment of both extrema.")
+        snapshot = self.data["state"]["snapshot"]
+        nodes = {node["target"]: node["parent"] for node in snapshot["nodes"]}
+        self.assertEqual(nodes, {"main": None, "lower-bound": "main", "maximum": "main", "image": "maximum"})
+        components = state.components(snapshot)
+        for lemma in ("maximum", "image"):
+            self.assertEqual(components[lemma]["paired"], f"{lemma}-proof")
+            self.assertEqual(components[f"{lemma}-proof"]["paired"], lemma)
+        self.assertEqual(components["maximum-proof"]["deps"], ["image"])
+        pieces = {"maximum", "maximum-proof", "image", "image-proof"}
+        self.assertTrue(pieces.isdisjoint(self.data["state"]["universe"]))
+        self.assertEqual(self.data["unsafe"], ["main-proof"])
+
+        self.change("advance")
+        fresh = self.bind(self.action(component="main-proof", gate="expression"))
+        self.assertNotEqual(fresh["identity"]["session"], reviewer["identity"]["session"])
+        self.assertNotEqual(fresh["snapshot_digest"], reviewer["snapshot_digest"])
+        self.result(fresh, "pass")
+        gate = self.action(component="main-proof", gate="decomposition")
+        self.assertEqual(gate["identity"], fresh["identity"])
+        _, _, packet = review_dispatch.current_review(self.task, gate["token"])
+        self.assertEqual([item["id"] for item in packet["direct_statement_interfaces"]], ["lower-bound", "maximum"])
+        self.result(gate, "pass", evidence="The two cited lemmas supply the extrema directly.")
+        self.pass_component("main-proof")
+        self.change("advance")
+        self.result(self.action(role="explorer"), "no-change")
+        self.assertEqual(set(self.data["unsafe"]), pieces)
+        self.change("advance")
+        self.assertEqual({a["component"] for a in self.actions(gate="expression")}, pieces)
+        self.assertEqual(self.evaluate(), "route")
+        self.assertTrue(pieces <= set(self.data["state"]["safe"]))
 
     def test_prior_safe_statements_are_reopened_at_validation_boundary(self):
         self.init()
