@@ -185,6 +185,71 @@ class ReviewDispatchTest(unittest.TestCase):
                             "Use only the detached packet"):
             self.assertIn(instruction, message)
 
+    def test_binder_requires_top_level_evidence_before_a_receipt(self):
+        packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": "mathematics"}
+        path = self.scratch / "gate.json"
+        raw = review_dispatch.packet_bytes(packet)
+        path.write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), digest]
+        for invalid in ({}, {"evidence": " "}, {"evidence": {"details": "synthetic"}}):
+            bad = subprocess.run(cmd, input=json.dumps({"verdict": "pass", **invalid}), text=True, capture_output=True)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("top-level evidence", bad.stderr)
+            self.assertFalse(path.with_name("receipt.json").exists())
+        good = subprocess.run(cmd, input=json.dumps({"verdict": "pass", "evidence": "Synthetic check"}),
+                              text=True, capture_output=True, check=True)
+        self.assertEqual(path.with_name("receipt.json").read_text(), good.stdout)
+
+    def test_binder_checks_literal_source_locator_and_saves_exact_receipt(self):
+        packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": "sources"}
+        path = self.scratch / "gate.json"
+        raw = review_dispatch.packet_bytes(packet)
+        path.write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), digest]
+        source = {"id": "src", "sha256": "sha", "locators": {"Proposition 12(a) (weighted transition)": [18]}}
+        use = {"id": "src", "sha256": "sha", "locator": "Proposition 12(a)", "statement": "Claim", "use": "Application"}
+        verdict = {"verdict": "pass", "evidence": "Synthetic", "sources": [source], "theorem_uses": [use]}
+        bad = subprocess.run(cmd, input=json.dumps(verdict), text=True, capture_output=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("exact literal key", bad.stderr)
+        self.assertFalse(path.with_name("receipt.json").exists())
+        use["locator"] = next(iter(source["locators"]))
+        good = subprocess.run(cmd, input=json.dumps(verdict), text=True, capture_output=True, check=True)
+        self.assertEqual(path.with_name("receipt.json").read_text(), good.stdout)
+        self.assertEqual(json.loads(good.stdout)["token"], "tok")
+
+    def test_binder_requires_exact_external_theorem_coverage(self):
+        use = {"id": "src", "sha256": "sha", "locator": "Theorem 2 (exact)"}
+        packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof",
+                  "gate": "external_theorems", "theorem_uses": [use]}
+        path = self.scratch / "gate.json"
+        raw = review_dispatch.packet_bytes(packet)
+        path.write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), digest]
+        verdict = {"verdict": "pass", "evidence": "Synthetic"}
+        valid = {**use, "reason": "Verified"}
+        for invalid in ({}, {"theorems": []}, {"theorems": [{**valid, "locator": "Theorem 2"}]},
+                        {"theorems": [use]}, {"theorems": [valid, valid]}):
+            bad = subprocess.run(cmd, input=json.dumps({**verdict, **invalid}), text=True, capture_output=True)
+            self.assertNotEqual(bad.returncode, 0)
+        good = subprocess.run(cmd, input=json.dumps({**verdict, "theorems": [valid]}), text=True,
+                              capture_output=True, check=True)
+        self.assertEqual(path.with_name("receipt.json").read_text(), good.stdout)
+
+    def test_external_gates_distinguish_local_proofs_from_external_interfaces(self):
+        for gate in ("sources", "external_theorems", "reuse"):
+            packet = review_dispatch.build_packet(self.main, self.action("main-proof", gate), cutoff=CUTOFF)
+            message = review_dispatch.worker_prompt(packet, self.scratch / "gate.json", "sha256")
+            self.assertIn("Use supplied manuscript-local Statement interfaces as premises", message)
+            self.assertIn("Do not recursively re-audit a citation", message)
+            self.assertIn("interface that is itself an externally established result", message)
+            self.assertIn("even if it has a manuscript label", message)
+            self.assertIn("Ambient citations alone are not theorem uses", message)
+            self.assertIn("Routine mathematical background may need no citation", message)
+
     def test_external_lookup_requires_a_gate_specific_reason(self):
         for gate in ("sources", "reuse"):
             with self.subTest(gate=gate):

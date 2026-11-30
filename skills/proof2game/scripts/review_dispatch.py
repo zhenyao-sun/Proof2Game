@@ -136,7 +136,45 @@ binding['packet_sha256'] = sys.argv[2]
 verdict = json.load(sys.stdin)
 if not isinstance(verdict, dict) or (binding.keys() | {'session'}) & verdict.keys():
     raise SystemExit('provide one verdict object without packet bindings or session')
-print(json.dumps({**binding, **verdict}, ensure_ascii=False))
+if not isinstance(verdict.get('evidence'), str) or not verdict['evidence'].strip():
+    raise SystemExit('top-level evidence must be a nonempty string')
+# Reject the common locator-transcription error before returning the receipt.
+if verdict.get('verdict') == 'pass' and packet['gate'] in ('sources', 'reuse'):
+    if not isinstance(verdict.get('sources'), list):
+        raise SystemExit('sources must be an explicit array, including when empty')
+if verdict.get('verdict') == 'pass' and packet['gate'] == 'sources':
+    sources = verdict['sources']
+    uses = verdict.get('theorem_uses', [])
+    if not isinstance(sources, list) or not isinstance(uses, list):
+        raise SystemExit('sources and theorem_uses must be arrays')
+    keys = {(row['id'], row['sha256'], locator) for row in sources for locator in row['locators']}
+    if sources and 'theorem_uses' not in verdict:
+        raise SystemExit('theorem_uses must be explicit for verified sources, including when empty')
+    seen = set()
+    for use in uses:
+        key = (use.get('id'), use.get('sha256'), use.get('locator'))
+        if key in seen:
+            raise SystemExit('list each theorem use exactly once')
+        seen.add(key)
+        if key not in keys:
+            raise SystemExit('theorem_uses locator must be the exact literal key in the matching sources.locators')
+        if not isinstance(use.get('statement'), str) or not use['statement'].strip() or not isinstance(use.get('use'), str) or not use['use'].strip():
+            raise SystemExit('each theorem_uses entry needs nonempty statement and use fields')
+if verdict.get('verdict') == 'pass' and packet['gate'] == 'external_theorems':
+    if not isinstance(verdict.get('theorems'), list):
+        raise SystemExit('theorems must be an explicit array, including when empty')
+    for row in verdict['theorems']:
+        if not isinstance(row.get('reason'), str) or not row['reason'].strip():
+            raise SystemExit('each theorem judgment needs a nonempty reason')
+if verdict.get('verdict') == 'pass' and packet['gate'] == 'external_theorems' and packet.get('theorem_uses') is not None:
+    expected = {(row['id'], row['sha256'], row['locator']) for row in packet['theorem_uses']}
+    returned = verdict.get('theorems', [])
+    keys = {(row.get('id'), row.get('sha256'), row.get('locator')) for row in returned}
+    if keys != expected or len(returned) != len(keys):
+        raise SystemExit('theorems must match every bound theorem_uses id/sha256/locator exactly once')
+output = json.dumps({**binding, **verdict}, ensure_ascii=False)
+pathlib.Path(sys.argv[1]).with_name('receipt.json').write_text(output + '\n', encoding='utf-8')
+print(output)
 """
 
 
@@ -184,6 +222,15 @@ def worker_prompt(packet, path, packet_sha256):
     ]
     if packet["target_independent"]:
         lines.append("Judge this manuscript independently. The target publication must not influence your mathematical judgment.")
+    if gate in (*manuscript.SOURCE_REVIEW_GATES, manuscript.EXTERNAL_THEOREM_GATE):
+        lines.append(
+            "Use supplied manuscript-local Statement interfaces as premises. Do not recursively re-audit a citation "
+            "supporting a manuscript-local Proof with its own independent review obligation merely because the conclusion is used here. "
+            "An interface that is itself an externally established result is still an external dependency when "
+            "actually used, even if it has a manuscript label. Ambient citations alone are not theorem uses. "
+            "Routine mathematical background may need no citation; do not demand a particular original PDF merely "
+            "because a routine standard theorem is named. Check actual applicability at the mathematics gate."
+        )
     if packet["source_blind"]:
         lines.append(
             "Use only the detached packet at this gate. Defer all reads of external sources, projects, other pages, "
@@ -202,7 +249,7 @@ def worker_prompt(packet, path, packet_sha256):
         )
         lines.append(
             "For pass, return theorems as an array. For each actual theorem, include id, sha256, locator "
-            "(the exact label from the verified source), and a one-sentence reason. Add materials for specific "
+            "(the exact literal locator from the bound theorem_uses object, one entry per bound use), and a one-sentence reason. Add materials for specific "
             'evidence used, as objects like {"source":"edition, DOI or URL", "locator":"Theorem 2, p. 4"}. '
             "Use theorems:[] and say there is no applicable dependency when appropriate. Do not rewrite a proof. "
             "For nonpass, include issue and location. When the issue concerns a verified result, attach "
@@ -246,8 +293,8 @@ def worker_prompt(packet, path, packet_sha256):
         if gate == "sources":
             lines.append(
                 "On pass also list theorem_uses, one object per actual external theorem required by the component. "
-                "Each object has id, sha256 and locator matching a result in sources, plus the exact cited statement "
-                "and use (where the script requires it, including use through an interface). Use theorem_uses:[] if "
+                "Each object has id, sha256, and locator copied literally from the matching sources.locators key (including all punctuation), plus fields named statement "
+                "and use (where the script requires it, including use through an external interface). Use theorem_uses:[] if "
                 "there are none. A reference mentioned only for comparison, background or attribution is not a theorem use."
             )
     command = shlex.join(["python3", "-c", READ_CHUNK, str(path), packet_sha256, "0"])
@@ -261,7 +308,7 @@ def worker_prompt(packet, path, packet_sha256):
         "Write one JSON object containing verdict, a nonempty English evidence string, and any gate-specific fields. "
         "Use pass for no substantive defect or nonpass for a defect. "
         "For nonpass, include issue and location as separate nonempty top-level strings. "
-        "Pass this object on stdin to the next command and return its JSON output. The command verifies the packet "
+        "Pass this object on stdin to the next command. The command automatically saves exact binder JSON beside the packet as receipt.json; link that exact file in FINAL, without manual transcription. The command verifies the packet "
         "and adds the token, snapshot_digest, component, gate and packet_sha256. "
         "The coordinator binds the actual host session before recording the result.",
         format_receipt,
