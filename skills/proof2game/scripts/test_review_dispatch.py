@@ -182,7 +182,9 @@ class ReviewDispatchTest(unittest.TestCase):
                             "in evidence identify the later step that directly uses it",
                             "If you identify no such conclusion, return pass", "several substantive inferences",
                             "would arise only from rewriting the proof or taking a different route",
-                            "Use only the detached packet"):
+                            "Use only the detached packet", "A chain of routine direct steps is still routine",
+                            "finite expectation of a nonnegative quantity", "positive minimum",
+                            "ordinary tower-property identity", "beyond composing routine facts and immediate hypothesis checks"):
             self.assertIn(instruction, message)
 
     def test_binder_requires_top_level_evidence_before_a_receipt(self):
