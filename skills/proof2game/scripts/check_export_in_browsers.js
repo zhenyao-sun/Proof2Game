@@ -75,7 +75,7 @@ async function check(browserType, device) {
           else {
             requests.guide++;
             Object.assign(reply, {phase:context.action==='predict'?'goal_confirmation':'step',
-              message:'Board '+requests.guide+' · '+(context.player_message||'A synthetic guided explanation.')+' '+String.raw`\(x^2\)`+(context.action==='start'?'\n\n'+wideFormula:''),
+              message:'Board '+requests.guide+' · '+(context.player_message||'A synthetic guided explanation.')+' '+String.raw`\(x^2\)`+(context.level.id==='main'?' '+String.raw`\ref{ms:main}`:'')+(context.action==='start'?'\n\n'+wideFormula:''),
               step_goal:context.action==='predict'?'I have understood this level.':'I understand the convention '+requests.guide+'.',
               predicted_question:'Why does this hold in board '+requests.guide+'?'});
           }
@@ -187,6 +187,9 @@ async function check(browserType, device) {
     await guide.locator('#send-message').tap();
     await expect(board).toHaveText(secondBoard);
     await expect(choices).toBeHidden();
+    await toggle.tap();
+    await expect(input).toHaveValue('');
+    await toggle.tap();
     stage = 'Restore a Chat draft after a map visit';
     await guide.locator('#mobile-chat').tap();
     await expect(guide).toHaveAttribute('data-panel','chat');
@@ -236,6 +239,18 @@ async function check(browserType, device) {
     const second=page.locator('.level-node').nth(1);
     await second.tap();
     await expect(board).toContainText('synthetic guided explanation');
+    const citedBoard=await board.textContent();
+    await toggle.tap();await guide.locator('#board-confirm').tap();
+    await expect(guide.locator('#round-back')).toBeEnabled();
+    await guide.locator('#round-back').tap();
+    await board.locator('a.internal-reference').first().tap();
+    await expect(guide).toHaveAttribute('data-panel','content');
+    await guide.locator('#mobile-guide').tap();
+    await guide.locator('#round-forward').tap();
+    await expect(board).not.toHaveText(citedBoard);
+    await guide.locator('#mobile-back').tap();
+    await expect(guide).toHaveAttribute('data-panel','guide');
+    await expect(board).toHaveText(citedBoard);
     await guide.locator('#close-level-small').tap();
     await page.locator('#map-scroll').focus();
     for(let i=0;i<6;i++)await page.keyboard.press('-');

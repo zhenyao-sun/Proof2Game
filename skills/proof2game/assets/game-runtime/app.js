@@ -881,7 +881,12 @@
     const choice=state.round_choices?.[id]?.[index];
     const following=rounds[rounds.indexOf(index)+1];
     const same=choice?.action===action && (action!=='message'||choice.message===message);
-    if(same&&following!==undefined){moveBoard(following);return;}
+    if(same&&following!==undefined){
+      if(action==='message'&&chatInput.value.trim()===message){
+        chatInput.value='';conversationDrafts.delete(id+':guide');
+      }
+      moveBoard(following);return;
+    }
     if(same&&action==='complete'){closeLevel();return;}
     const pending=same&&action==='understand'&&levelState(id).phase==='awaiting_continuation';
     await act(pending?'continue':action,pending?{}:{round_index:index,...(action==='message'?{message}:{})});
@@ -1408,6 +1413,10 @@
     }
     referenceDepth = window.history.state?.referenceNav?.depth || 0;
     const source = options.source;
+    if(boardGame && source?.board){
+      const {view,rounds}=activeBoard(id);
+      if(rounds.includes(source.board.index))Object.assign(view,source.board);
+    }
     const panel = source?.panel || options.panel || (options.reference ? 'content' :
       (options.fromMap||boardGame) && (mobileLayout()||boardGame) ? (levelViews.get(id)?.panel||'guide') : chatMode());
     contentPanel = panel === 'content';
@@ -1469,7 +1478,8 @@
     const query=new URL(link.href,window.location.href).searchParams;
     if(!levelStatus().available.has(query.get('level')))return;
     const source = {
-      panel:link.closest('#messages') ? chatMode() : 'content',
+      panel:(link.closest('#messages')||boardGame&&link.closest('#board-choices')) ? chatMode() : 'content',
+      ...(boardGame&&panelName()==='guide'?{board:{...activeBoard().view}}:{}),
       reading:document.querySelector('.component-scroll').scrollTop,
       messages:$('messages').scrollTop
     };
@@ -1657,8 +1667,10 @@
       });
     }
     $('replies-toggle').addEventListener('click',()=>{const {view}=activeBoard();view.expanded=!view.expanded;renderLevel();});
-    $('board-confirm').addEventListener('click',()=>answerBoard(activeBoard().message.phase==='goal_confirmation'?'complete':'understand'));
-    $('board-predict').addEventListener('click',()=>answerBoard('predict'));
+    $('board-confirm').addEventListener('click',event=>{
+      if(!event.target.closest('a'))answerBoard(activeBoard().message.phase==='goal_confirmation'?'complete':'understand');
+    });
+    $('board-predict').addEventListener('click',event=>{if(!event.target.closest('a'))answerBoard('predict');});
     $('restart-level').addEventListener('click',()=>$('restart-dialog').showModal());
     $('cancel-restart').addEventListener('click',()=>$('restart-dialog').close());
     $('confirm-restart').addEventListener('click',()=>{$('restart-dialog').close();act('restart');});
