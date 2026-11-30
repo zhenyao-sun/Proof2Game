@@ -1553,6 +1553,15 @@ def select_release(state, request):
                 record(state, "review-approval-deferred", action=action)
             state["actions"] = {}
             state["phase"] = "dispatch"
+    if request.get("restart_review"):
+        require(phase == "paused" and state["pause"]["resume"] == "review"
+                and state["round"] and not state["round"]["staging"],
+                "restart_review requires a paused unapplied review round")
+        record(state, "review-policy-restart", round=state["round"], actions=list(state["actions"].values()),
+               evidence=evidence(request.get("restart_review_evidence")))
+        state["round"] = None
+        state["actions"] = {}
+        state["pause"]["resume"] = "dispatch"
     previous = state["tool_release"]
     state["tool_release"] = selected
     state["models"]["paper_writer"] = default_models()["paper_writer"]

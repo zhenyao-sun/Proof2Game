@@ -790,6 +790,30 @@ class Ledger(unittest.TestCase):
         self.assertEqual(state.read_json(approval)["math_review"], "invalidated")
         self.assertIsNone(self.data["state"]["delivery"])
 
+    def test_policy_hotfix_archives_unapplied_round_and_preserves_classification(self):
+        self.init()
+        self.change("advance")
+        self.pass_component("setting")
+        self.change("pause", kind="refactor", evidence="Synthetic policy alignment.")
+        old = self.data["state"]
+        old_round = old["round"]
+        upgraded = self.change("select-release", schema=1, tool_release="local-hotfix-fixture",
+                               approval="Synthetic authorization.", compatibility="Schema verified.",
+                               restart_review=True, restart_review_evidence="Change to review criterion.")
+        self.assertEqual(upgraded["safe"], old["safe"])
+        self.assertEqual(upgraded["counters"], old["counters"])
+        self.assertIsNone(upgraded["round"])
+        self.assertFalse(upgraded["actions"])
+        self.assertEqual(upgraded["pause"]["resume"], "dispatch")
+        archived = next(row for row in reversed(upgraded["history"]) if row["kind"] == "review-policy-restart")
+        self.assertEqual(archived["round"], old_round)
+        self.change("refactor-decision", decision="resume", confirmation="Synthetic aligned policy.")
+        if self.data["state"]["phase"] == "dispatch":
+            self.change("advance")
+        self.assertEqual(self.data["state"]["phase"], "review")
+        self.assertGreater(self.data["state"]["round"]["id"], old_round["id"])
+        self.assertTrue(all(a["tool_release"] == "local-hotfix-fixture" for a in self.actions()))
+
     def test_missing_pdf_stops_at_fixer_and_keeps_completed_peers_on_replacement(self):
         self.init(kind="public")
         self.change("advance")

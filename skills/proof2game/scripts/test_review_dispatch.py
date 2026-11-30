@@ -174,7 +174,11 @@ class ReviewDispatchTest(unittest.TestCase):
                          "TARGET_FILE_CANARY", "EXACT_THEOREM_JUDGMENT_CANARY", CUTOFF):
             self.assertNotIn(excluded, json.dumps(packet))
         message = review_dispatch.worker_prompt(packet, self.scratch / "gate.json", "sha256")
-        for instruction in ("explicit or implicit", "proved using the existing derivation",
+        rubric = (Path(review_dispatch.__file__).resolve().parent.parent / "references" / "decomposition.md").read_text(encoding="utf-8").strip()
+        self.assertIn(rubric, message)
+        worker_rules = (Path(review_dispatch.__file__).resolve().parent.parent / "references" / "workers.md").read_text(encoding="utf-8")
+        self.assertGreaterEqual(worker_rules.count("(decomposition.md)"), 2)
+        for instruction in ("independent nontrivial mathematical proof obligation", "Merely being separately expressible", "explicit or implicit", "proved using the existing derivation",
                             "in evidence identify the later step that directly uses it",
                             "If you identify no such conclusion, return pass", "several substantive inferences",
                             "would arise only from rewriting the proof or taking a different route",
