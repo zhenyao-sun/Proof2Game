@@ -57,6 +57,27 @@ class ReviewDispatchTest(unittest.TestCase):
             },
         }
 
+    def test_proof_expression_gate_does_not_replace_mathematics_gate(self):
+        expression = review_dispatch.build_packet(self.main, self.action("main-proof", "expression"), cutoff=CUTOFF)
+        prompt = review_dispatch.worker_prompt(expression, self.scratch / "gate.json", "sha256")
+        self.assertIn("Decide readability and presentation at this gate, not proof correctness.", prompt)
+        self.assertIn("belongs to the mathematics gate", prompt)
+        mathematics = review_dispatch.build_packet(self.main, self.action("main-proof", "mathematics"), cutoff=CUTOFF)
+        math_prompt = review_dispatch.worker_prompt(mathematics, self.scratch / "gate.json", "sha256")
+        self.assertNotIn("Decide readability and presentation at this gate, not proof correctness.", math_prompt)
+        self.assertIn("Check every nontrivial inference", math_prompt)
+
+    def test_statement_and_convention_expression_do_not_replace_mathematics(self):
+        for cid in ("main", "setting"):
+            for gate in ("expression", "mathematics"):
+                packet = review_dispatch.build_packet(self.main, self.action(cid, gate), cutoff=CUTOFF)
+                prompt = review_dispatch.worker_prompt(packet, self.scratch / "gate.json", "sha256")
+                boundary = "A readable but potentially false formula or invalid mathematical inference belongs to the mathematics gate"
+                if gate == "expression":
+                    self.assertIn(boundary, prompt)
+                else:
+                    self.assertNotIn(boundary, prompt)
+
     def test_statement_remains_blind_until_sources(self):
         self.append_component("main-proof.tex", "PAIRED_PROOF_CANARY")
         self.append_component("setting.tex", "% UNPUBLISHED_WORKER_NOTE_CANARY")
@@ -77,6 +98,8 @@ class ReviewDispatchTest(unittest.TestCase):
                 self.assertNotIn("source_version", message)
                 self.assertIn("nonempty English evidence string", message)
                 self.assertIn("separate nonempty top-level strings", message)
+                self.assertIn("Run the binder now; it requires no prior host binding.", message)
+                self.assertIn("before accepting the saved receipt into the ledger.", message)
                 if gate == "expression":
                     self.assertEqual(packet["statement_navigation"]["proof_location"], "2.1")
 
@@ -187,6 +210,40 @@ class ReviewDispatchTest(unittest.TestCase):
                             "ordinary tower-property identity", "beyond composing routine facts and immediate hypothesis checks"):
             self.assertIn(instruction, message)
 
+    def test_binder_receipt_is_atomic_and_read_only_even_with_stdout_redirection(self):
+        packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": "mathematics"}
+        path = self.scratch / "gate.json"
+        raw = review_dispatch.packet_bytes(packet)
+        path.write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), digest]
+        verdict = {"verdict": "pass", "evidence": "Synthetic check"}
+        dest = path.with_name("receipt.json")
+        with dest.open("w") as accidentally_redirected_stdout:
+            subprocess.run(cmd, input=json.dumps(verdict), text=True, stdout=accidentally_redirected_stdout, check=True)
+            # Simulate an accidental trailing write to the redirected old inode.
+            accidentally_redirected_stdout.write("\\n")
+        first = dest.read_bytes()
+        self.assertEqual(json.loads(first)["evidence"], verdict["evidence"])
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o400)
+        invalid = subprocess.run(cmd, input=json.dumps({"verdict": "pass"}), text=True, capture_output=True)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertEqual(dest.read_bytes(), first)
+        rerun = subprocess.run(cmd, input=json.dumps({**verdict, "evidence": "Corrected evidence"}), text=True,
+                               capture_output=True, check=True)
+        self.assertEqual(dest.read_bytes(), first)
+        variant = dest.with_name("receipt." + hashlib.sha256(rerun.stdout.encode()).hexdigest() + ".json")
+        self.assertEqual(variant.read_text(), rerun.stdout)
+        self.assertIn(str(variant), rerun.stderr)
+        self.assertEqual(dest.stat().st_mode & 0o777, 0o400)
+        self.assertEqual(variant.stat().st_mode & 0o777, 0o400)
+        repeated = subprocess.run(cmd, input=json.dumps({**verdict, "evidence": "Corrected evidence"}),
+                                  text=True, capture_output=True, check=True)
+        self.assertEqual(repeated.stdout, rerun.stdout)
+        self.assertEqual(dest.read_bytes(), first)
+        self.assertEqual(variant.read_text(), rerun.stdout)
+        self.assertEqual(len(list(self.scratch.glob("receipt*.json"))), 2)
+
     def test_binder_requires_top_level_evidence_before_a_receipt(self):
         packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": "mathematics"}
         path = self.scratch / "gate.json"
@@ -202,6 +259,29 @@ class ReviewDispatchTest(unittest.TestCase):
         good = subprocess.run(cmd, input=json.dumps({"verdict": "pass", "evidence": "Synthetic check"}),
                               text=True, capture_output=True, check=True)
         self.assertEqual(path.with_name("receipt.json").read_text(), good.stdout)
+
+    def test_concurrent_corrected_receipts_preserve_both_outputs(self):
+        packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": "mathematics"}
+        path = self.scratch / "gate.json"
+        raw = review_dispatch.packet_bytes(packet)
+        path.write_bytes(raw)
+        digest = hashlib.sha256(raw).hexdigest()
+        cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), digest]
+        workers = [subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                   for _ in range(2)]
+        for i, worker in enumerate(workers):
+            worker.stdin.write(json.dumps({"verdict": "pass", "evidence": f"Evidence {i}"}))
+            worker.stdin.close()
+            worker.stdin = None
+        outputs = []
+        for worker in workers:
+            stdout, stderr = worker.communicate(timeout=10)
+            self.assertEqual(worker.returncode, 0, stderr)
+            outputs.append(stdout)
+        receipts = list(self.scratch.glob("receipt*.json"))
+        self.assertEqual(len(receipts), 2)
+        self.assertCountEqual([x.read_text() for x in receipts], outputs)
+        self.assertTrue(all(path.stat().st_mode & 0o777 == 0o400 for path in receipts))
 
     def test_binder_checks_literal_source_locator_and_saves_exact_receipt(self):
         packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": "sources"}
@@ -221,6 +301,38 @@ class ReviewDispatchTest(unittest.TestCase):
         good = subprocess.run(cmd, input=json.dumps(verdict), text=True, capture_output=True, check=True)
         self.assertEqual(path.with_name("receipt.json").read_text(), good.stdout)
         self.assertEqual(json.loads(good.stdout)["token"], "tok")
+
+    def test_binder_rejects_gate_specific_fields_before_immutable_save(self):
+        cases = (
+            ("external_theorems", "pass", {"theorems": [], "theorem_uses": []}, "sources pass"),
+            ("external_theorems", "pass", {"theorems": [], "sources": []}, "sources and reuse"),
+            ("external_theorems", "pass", {"theorems": [], "theorem_finding": {}}, "requires nonpass"),
+            ("external_theorems", "nonpass", {"theorems": []}, "specific theorem issue"),
+            ("mathematics", "pass", {"theorems": []}, "external_theorems gate"),
+            ("reuse", "pass", {"sources": [], "theorem_uses": []}, "sources pass"),
+            ("sources", "nonpass", {"theorem_uses": []}, "sources pass"),
+        )
+        path = self.scratch / "gate.json"
+        for gate, verdict, fields, message in cases:
+            with self.subTest(gate=gate, verdict=verdict, fields=fields):
+                packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": gate}
+                raw = review_dispatch.packet_bytes(packet)
+                path.write_bytes(raw)
+                cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), hashlib.sha256(raw).hexdigest()]
+                result = subprocess.run(cmd, input=json.dumps({"verdict": verdict, "evidence": "Synthetic", **fields}),
+                                        text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(path.with_name("receipt.json").exists())
+        packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof",
+                  "gate": "external_theorems", "theorem_uses": []}
+        raw = review_dispatch.packet_bytes(packet)
+        path.write_bytes(raw)
+        cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), hashlib.sha256(raw).hexdigest()]
+        result = subprocess.run(cmd, input=json.dumps({"verdict": "pass", "evidence": "Synthetic", "theorems": []}),
+                                text=True, capture_output=True, check=True)
+        self.assertEqual(path.with_name("receipt.json").read_text(), result.stdout)
+        self.assertNotIn("theorem_uses", json.loads(result.stdout))
 
     def test_binder_requires_exact_external_theorem_coverage(self):
         use = {"id": "src", "sha256": "sha", "locator": "Theorem 2 (exact)"}
@@ -270,6 +382,9 @@ class ReviewDispatchTest(unittest.TestCase):
                     self.assertIn("Manuscript-local references do not require an external PDF", message)
                 else:
                     self.assertIn("no concrete reuse opportunity", message)
+                    self.assertIn("Distinguish an attribution or relationship issue from an opportunity to remove a proof", message)
+                    self.assertIn("specific unresolved defect", message)
+                    self.assertIn("do not require replacing that work by the source proof", message)
 
     def test_convention_opening_omits_rest_and_its_references(self):
         self.append_component("main.tex", "VISIBLE_PRIOR_INTERFACE_CANARY")
@@ -352,7 +467,15 @@ See \cite{fixture}, Proposition 1.
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), result["sha256"])
             self.assertFalse(str(self.task) in result["message"])
             self.assertFalse(str(self.task) in path.read_text(encoding="utf-8"))
-            command = [sys.executable, "-c", review_dispatch.READ_CHUNK, str(path), result["sha256"], "0"]
+            for filename, exact in (("read_packet.py", review_dispatch.READ_CHUNK), ("save_receipt.py", review_dispatch.FORMAT_RECEIPT)):
+                helper = path.with_name(filename)
+                self.assertEqual(helper.stat().st_mode & 0o777, 0o400)
+                self.assertEqual(helper.read_text(encoding="utf-8"), exact)
+                self.assertNotIn(str(self.task), helper.read_text(encoding="utf-8"))
+            commands = [shlex.split(line) for line in result["message"].splitlines() if line.startswith("python3 ")]
+            self.assertEqual(len(commands), 2)
+            self.assertEqual(commands[0], ["python3", str(path.with_name("read_packet.py")), str(path), result["sha256"], "0"])
+            command = [sys.executable, *commands[0][1:]]
             read = subprocess.run(command, check=True, capture_output=True, text=True)
             self.assertIn(f"[token]\n{action['token']}\n", read.stdout)
             action["identity"] = {"session": "continued-session"}
@@ -391,8 +514,10 @@ See \cite{fixture}, Proposition 1.
         packet = review_dispatch.build_packet(self.main, action, cutoff=CUTOFF)
         with patch.object(review_dispatch.tempfile, "gettempdir", return_value=str(self.scratch)):
             dispatched = review_dispatch.detach(self.main, packet)
-        command = shlex.split(dispatched["message"].rsplit("\npython3 -c ", 1)[1])
-        command = [sys.executable, "-c", *command]
+        command = shlex.split(dispatched["message"].splitlines()[-1])
+        path = Path(dispatched["path"])
+        self.assertEqual(command, ["python3", str(path.with_name("save_receipt.py")), str(path), dispatched["sha256"]])
+        command = [sys.executable, *command[1:]]
         verdict = {"verdict": "pass", "evidence": "Synthetic evidence α.", "sources": []}
         completed = subprocess.run(command, input=json.dumps(verdict),
                                    check=True, capture_output=True, text=True)

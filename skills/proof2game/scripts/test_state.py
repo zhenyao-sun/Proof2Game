@@ -748,6 +748,40 @@ class Ledger(unittest.TestCase):
         self.assertEqual([(row["component"], row["gate"]) for row in self.actions()],
                          [("main", state.EXTERNAL_THEOREM_GATE)])
 
+    def test_numbered_theorem_evidence_lookup_preserves_exact_binding(self):
+        self.init(kind="public")
+        reference = self.reference()
+        confirmed = {**self.theorem(reference, "Theorem II.5.11(a),(c)"), "kind": "proof-error"}
+        other = {**self.theorem(reference, "Theorem II.5.1"), "kind": "proof-error"}
+        original_key = state.theorem_key(confirmed)
+        current = self.theorem(reference, "Theorem II.5.11")
+        current_key = state.theorem_key(current)
+        self.assertNotEqual(original_key, current_key)
+        self.assertTrue(state.related_theorem_evidence(original_key, current_key))
+        self.assertFalse(state.related_theorem_evidence(state.theorem_key(other), current_key))
+        self.assertFalse(state.related_theorem_evidence((current_key[0], "different-sha", current_key[2]), current_key))
+        self.assertFalse(state.related_theorem_evidence((current_key[0], current_key[1], "Lemma II.5.11"), current_key))
+        self.assertFalse(state.related_theorem_evidence((current_key[0], current_key[1], "Theorem II.5.11A"), current_key))
+        self.change("advance")
+        ledger = self.data["state"]
+        # Exercise the real review_action path with an exact source row and historical
+        # proof-error event, without inventing any ledger acceptance or safe verdict.
+        review = ledger["round"]["reviews"]["main"]
+        plan = state.gate_plan(ledger, "main", review)
+        review["gate_position"] = plan.index(state.EXTERNAL_THEOREM_GATE)
+        review["gates"] = [{"gate": "sources", "sources": [self.source_row(reference, "Theorem II.5.11")],
+                            "theorem_uses": [{**current, "statement": "Current statement.", "use": "Current use."}]}]
+        ledger["history"].extend([
+            {"kind": "external-theorem-defect-confirmed", "finding": confirmed,
+             "evidence": "Confirmed historical proof error.", "verification": "Independent evidence."},
+            {"kind": "external-theorem-defect-confirmed", "finding": other,
+             "evidence": "Different theorem.", "verification": "Independent evidence."},
+        ])
+        action = state.review_action(ledger, "main", review)
+        self.assertEqual(action["theorem_uses"][0]["locator"], current["locator"])
+        self.assertEqual([row["finding"] for row in action["confirmed_theorem_defects"]], [confirmed])
+        self.assertNotEqual(state.theorem_key(action["theorem_uses"][0]), original_key)
+
     def test_confirmed_theorem_defect_reopens_matching_consumers_and_keeps_cutoff_for_fixes(self):
         self.init(kind="public")
         reference = self.reference()

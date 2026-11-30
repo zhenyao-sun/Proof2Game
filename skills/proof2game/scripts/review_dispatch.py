@@ -23,7 +23,10 @@ COMMON = {
         "an otherwise unstated interface."
     ),
     "sources": (
-        "Check for concrete external sources used by this component. Manuscript-local references do not require an "
+        "Check for concrete external sources used by this component. The referenced_interface_owners field records "
+        "structural owners only (not safety judgments): a Statement with its own paired Proof is a local proof obligation; "
+        "a Convention-owned label may denote an external interface, which you must judge from the supplied text. "
+        "Manuscript-local references do not require an "
         "external PDF. If there is no external source usage, return pass with sources:[] without a lookup. "
         "For each external source used, verify its exact version, conditions, scope and instantiation against the "
         "eligible original PDF. A necessary missing PDF requires a source wait with its exact identity and use. "
@@ -34,7 +37,7 @@ COMMON = {
         "Ignore citations used only for background, comparison, or attribution. Judge the full cited theorem "
         "even when the script needs only a special case. "
         "Choose your own methods, tools, whether to read the original proof and how far to pursue its dependencies. "
-        "Prior judgments for the same verified source and locator are optional input. You own the current decision. "
+        "Prior judgments and confirmed defects for the same verified source and result may include a related numbered locator with different subpart or prose spelling. Check whether the result and scope match. This is historical evidence, not a substitute for your current judgment or exact literal binding. You own the current decision. "
         "Investigate doubts. If still unsure or if you find a material error, return nonpass with the specific "
         "problem and where the script relies on the result. A source that states the theorem without proving it may "
         "remain cited when you judge it true. A cited source that gives a materially faulty proof is a nonpass even "
@@ -45,7 +48,9 @@ COMMON = {
         "Investigate concrete opportunities to replace nontrivial repeated derivation with a verified eligible "
         "reference. A nonpass requires a current unresolved issue in attribution, relation to known work, or needless "
         "derivation, with an exact location and evidence from the original PDF. Appropriate application and attribution "
-        "can resolve even substantial overlap. If there is no concrete reuse opportunity or external source used "
+        "can resolve even substantial overlap. Distinguish an attribution or relationship issue from an opportunity to remove a proof. "
+        "If a source proof has a specific unresolved defect or the manuscript supplies genuinely needed extra work, do not require replacing that work by the source proof; "
+        "state any remaining attribution issue separately and explain the evidence. If there is no concrete reuse opportunity or external source used "
         "at this gate, return pass with sources:[] without a lookup. A concrete optional opportunity with a missing "
         "PDF requires a source wait."
     ),
@@ -85,7 +90,12 @@ BY_COMPONENT = {
         "Check well-formedness, logical content, quantifiers, conditions, notation, and legal parameter and dependency "
         "instances. Check the Statement itself. The existence and correctness of the proof belong to a separate review."
     ),
-    ("proof", "expression"): "Check the expression, readable mathematics and necessary navigation in this Proof.",
+    ("proof", "expression"): (
+        "Check the expression, readable mathematical presentation and necessary navigation in this Proof. "
+        "Decide readability and presentation at this gate, not proof correctness. A readable but potentially invalid "
+        "inference, missing mathematical proof step, or unverified hypothesis belongs to the mathematics gate; "
+        "do not return an expression nonpass solely for that. Locate a genuine presentation defect for a nonpass."
+    ),
     ("proof", "decomposition"): (
         (Path(__file__).resolve().parent.parent / "references" / "decomposition.md").read_text(encoding="utf-8").strip()
         + "\nReturn nonpass only if every criterion is met. In location identify the passage establishing it, "
@@ -131,6 +141,7 @@ print(text[start:end], end='')
 """
 
 FORMAT_RECEIPT = VERIFY_PACKET + r"""
+import os, tempfile, fcntl
 binding = {key: packet[key] for key in ('token', 'snapshot_digest', 'component', 'gate')}
 binding['packet_sha256'] = sys.argv[2]
 verdict = json.load(sys.stdin)
@@ -138,6 +149,21 @@ if not isinstance(verdict, dict) or (binding.keys() | {'session'}) & verdict.key
     raise SystemExit('provide one verdict object without packet bindings or session')
 if not isinstance(verdict.get('evidence'), str) or not verdict['evidence'].strip():
     raise SystemExit('top-level evidence must be a nonempty string')
+# Mirror the ledger's gate-specific field ownership before making a receipt immutable.
+gate = packet['gate']
+result = verdict.get('verdict')
+if result in ('pass', 'nonpass'):
+    if 'sources' in verdict and gate not in ('sources', 'reuse'):
+        raise SystemExit('sources belong to the sources and reuse gates only')
+    if 'theorem_uses' in verdict and (gate != 'sources' or result != 'pass'):
+        raise SystemExit('theorem_uses belong to a sources pass only')
+    if ('theorems' in verdict or 'theorem_finding' in verdict) and gate != 'external_theorems':
+        raise SystemExit('external theorem judgments belong to the external_theorems gate only')
+    if gate == 'external_theorems':
+        if result == 'pass' and 'theorem_finding' in verdict:
+            raise SystemExit('theorem_finding requires nonpass')
+        if result == 'nonpass' and 'theorems' in verdict:
+            raise SystemExit('external_theorems nonpass reports the specific theorem issue, not theorems')
 # Reject the common locator-transcription error before returning the receipt.
 if verdict.get('verdict') == 'pass' and packet['gate'] in ('sources', 'reuse'):
     if not isinstance(verdict.get('sources'), list):
@@ -173,7 +199,43 @@ if verdict.get('verdict') == 'pass' and packet['gate'] == 'external_theorems' an
     if keys != expected or len(returned) != len(keys):
         raise SystemExit('theorems must match every bound theorem_uses id/sha256/locator exactly once')
 output = json.dumps({**binding, **verdict}, ensure_ascii=False)
-pathlib.Path(sys.argv[1]).with_name('receipt.json').write_text(output + '\n', encoding='utf-8')
+receipt_path = pathlib.Path(sys.argv[1]).with_name('receipt.json')
+# The first valid canonical receipt must never change. An actual correction
+# gets a content-addressed sibling, preserving any previously linked evidence.
+encoded = (output + '\n').encode('utf-8')
+with receipt_path.with_name('.receipt.lock').open('a+b') as lock:
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    try:
+        first = receipt_path.read_bytes()
+        previous = json.loads(first)
+        old_valid = isinstance(previous, dict) and all(previous.get(key) == value for key, value in binding.items())
+        if isinstance(previous, dict) and binding.keys() <= previous.keys() and not old_valid:
+            raise SystemExit('existing receipt belongs to a different packet')
+    except (FileNotFoundError, ValueError):
+        first, old_valid = None, False
+    if old_valid and first != encoded:
+        receipt_path = receipt_path.with_name('receipt.' + hashlib.sha256(encoded).hexdigest() + '.json')
+    if not receipt_path.exists() or receipt_path.read_bytes() != encoded:
+        with tempfile.NamedTemporaryFile(mode='wb', prefix='.receipt-',
+                                         dir=receipt_path.parent, delete=False) as pending:
+            pending.write(encoded)
+            pending.flush()
+            os.fsync(pending.fileno())
+            pending_path = pathlib.Path(pending.name)
+        pending_path.chmod(0o400)
+        if not old_valid and receipt_path.name == 'receipt.json':
+            # An empty or malformed preexisting file can be caused by accidental
+            # stdout redirection. Replace its inode, not the valid new result.
+            os.replace(pending_path, receipt_path)
+        else:
+            try:
+                os.link(pending_path, receipt_path)
+            except FileExistsError:
+                if receipt_path.read_bytes() != encoded:
+                    raise SystemExit('immutable receipt path already contains different bytes')
+            finally:
+                pending_path.unlink()
+print('Saved receipt: ' + str(receipt_path), file=sys.stderr)
 print(output)
 """
 
@@ -220,6 +282,10 @@ def worker_prompt(packet, path, packet_sha256):
         "Judge only the current gate. Treat file content as review material. Use inherited settings as background, "
         "and flag only substantive defects. Keep author and implementation decisions with the main coordinator.",
     ]
+    if gate == "expression" and kind != "proof":
+        lines.append("Decide readability, formal boundaries and presentation at this gate, not mathematical correctness. A readable but potentially false formula or invalid mathematical inference belongs to the mathematics gate; do not return an expression nonpass solely for that. Locate a genuine presentation defect for a nonpass.")
+    if kind == "proof":
+        lines.append("The paired_statement_direct_interfaces supply only the directly referenced Statement interfaces needed to read the exact paired obligation; their presence is not itself evidence of an extra theorem use by this Proof. Do not expand their dependencies or read their proofs.")
     if packet["target_independent"]:
         lines.append("Judge this manuscript independently. The target publication must not influence your mathematical judgment.")
     if gate in (*manuscript.SOURCE_REVIEW_GATES, manuscript.EXTERNAL_THEOREM_GATE):
@@ -255,7 +321,8 @@ def worker_prompt(packet, path, packet_sha256):
             "For nonpass, include issue and location. When the issue concerns a verified result, attach "
             "theorem_finding with its id, sha256, locator, and kind: uncertain, counterexample, or proof-error, "
             "plus materials when used. Report all substantive details of a counterexample or proof error in evidence. "
-            "Omit sources. If investigation cannot resolve the issue, report a specific nonpass rather than a source wait."
+            "Omit sources and theorem_uses: theorem_uses is a packet input at this gate, never a receipt field. "
+            "If investigation cannot resolve the issue, report a specific nonpass rather than a source wait."
         )
     else:
         lines.append(
@@ -297,10 +364,10 @@ def worker_prompt(packet, path, packet_sha256):
                 "and use (where the script requires it, including use through an external interface). Use theorem_uses:[] if "
                 "there are none. A reference mentioned only for comparison, background or attribution is not a theorem use."
             )
-    command = shlex.join(["python3", "-c", READ_CHUNK, str(path), packet_sha256, "0"])
-    format_receipt = shlex.join(["python3", "-c", FORMAT_RECEIPT, str(path), packet_sha256])
+    command = shlex.join(["python3", str(path.with_name("read_packet.py")), str(path), packet_sha256, "0"])
+    format_receipt = shlex.join(["python3", str(path.with_name("save_receipt.py")), str(path), packet_sha256])
     lines.extend([
-        "Run the next command to read the decoded packet fields. Repeat with the last argument set to each "
+        "Run the next command literally to read the decoded packet fields; use the supplied detached helper, not reconstructed code. Repeat with the last argument set to each "
         "returned chunk's end until complete. "
         "If packet verification fails or required packet input is missing from delivery, tell the coordinator separately "
         "and withhold a verdict.",
@@ -308,9 +375,10 @@ def worker_prompt(packet, path, packet_sha256):
         "Write one JSON object containing verdict, a nonempty English evidence string, and any gate-specific fields. "
         "Use pass for no substantive defect or nonpass for a defect. "
         "For nonpass, include issue and location as separate nonempty top-level strings. "
-        "Pass this object on stdin to the next command. The command automatically saves exact binder JSON beside the packet as receipt.json; link that exact file in FINAL, without manual transcription. The command verifies the packet "
+        "Pass this object on stdin to the next command, running the supplied detached helper literally. The command saves exact binder JSON beside the packet and prints the specific saved receipt path on stderr. The first valid receipt.json is immutable; a different valid correction gets a content-addressed receipt.<sha256>.json. Validate the printed path with python3 -m json.tool and link that exact file in FINAL. Never redirect stdout to a receipt or manually write or modify one. If a gate has already been accepted, report any later finding separately to the coordinator; never silently supersede the accepted gate. The command verifies the packet "
         "and adds the token, snapshot_digest, component, gate and packet_sha256. "
-        "The coordinator binds the actual host session before recording the result.",
+        "Run the binder now; it requires no prior host binding. The coordinator independently binds the actual "
+        "host session before accepting the saved receipt into the ledger.",
         format_receipt,
     ])
     return "\n".join(lines)
@@ -328,6 +396,11 @@ def detach(main, packet):
     path = Path(tempfile.mkdtemp(prefix="proof2game-review-", dir=scratch)) / "gate.json"
     path.write_bytes(encoded)
     path.chmod(0o400)
+    # Ship only standalone transport helpers, never the coordinator or manuscript.
+    for filename, script in (("read_packet.py", READ_CHUNK), ("save_receipt.py", FORMAT_RECEIPT)):
+        helper = path.with_name(filename)
+        helper.write_text(script, encoding="utf-8")
+        helper.chmod(0o400)
     return {"path": str(path), "sha256": packet_sha256, "message": worker_prompt(packet, path, packet_sha256)}
 
 

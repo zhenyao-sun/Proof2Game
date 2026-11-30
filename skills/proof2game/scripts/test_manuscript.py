@@ -146,6 +146,49 @@ class ManuscriptTest(unittest.TestCase):
         self.assertFalse(sources['source_blind'])
         self.assertNotIn('paired_proof_limited_application_check', sources)
 
+    def test_literature_packet_exposes_only_structural_reference_owners(self):
+        setting = self.root / 'components/setting.tex'
+        setting.write_text(setting.read_text() + r' External interface \label{ext:example}.')
+        proof = self.root / 'components/main-proof.tex'
+        proof.write_text(proof.read_text() + r' Use \ref{ext:example}.')
+        child = self.root / 'components/lower-bound-proof.tex'
+        child.write_text(child.read_text() + ' CHILD_PROOF_CANARY')
+        expected = [
+            {'label': 'ms:lower-bound', 'owner': 'lower-bound', 'owner_type': 'statement',
+             'has_separate_paired_proof': True},
+            {'label': 'ext:example', 'owner': 'setting', 'owner_type': 'convention',
+             'has_separate_paired_proof': False},
+        ]
+        for gate in ('sources', 'external_theorems', 'reuse'):
+            payload = manuscript.review_payload(self.main, 'main-proof', gate)
+            self.assertCountEqual(payload['referenced_interface_owners'], expected)
+            self.assertNotIn('CHILD_PROOF_CANARY', json.dumps(payload))
+        for gate in ('expression', 'decomposition', 'self_contained', 'mathematics'):
+            payload = manuscript.review_payload(self.main, 'main-proof', gate)
+            self.assertNotIn('referenced_interface_owners', payload)
+            self.assertNotIn('CHILD_PROOF_CANARY', json.dumps(payload))
+
+    def test_proof_packet_includes_paired_obligations_direct_interfaces_only(self):
+        self.add_second_root()
+        # First main statement is the paired obligation's direct dependency;
+        # lower-bound is a direct dependency of main's proof only. Do not show it
+        # or any other proof when second's proof no longer references it.
+        statement = self.root / 'components/second.tex'
+        statement.write_text(r'For the object in Theorem~\ref{ms:main}, the bound is attained.')
+        proof = self.root / 'components/second-proof.tex'
+        proof.write_text('Use the object specified in the statement.')
+        child = self.root / 'components/main-proof.tex'
+        child.write_text(child.read_text() + ' MAIN_PROOF_CANARY')
+        sentinel = self.root / 'components/lower-bound.tex'
+        sentinel.write_text(sentinel.read_text() + ' DEEP_INTERFACE_CANARY')
+        for gate in manuscript.GATES['proof']:
+            packet = manuscript.review_payload(self.main, 'second-proof', gate)
+            self.assertEqual([x['id'] for x in packet['paired_statement_direct_interfaces']], ['main'])
+            self.assertEqual(packet['direct_statement_interfaces'], [])
+            serialized = json.dumps(packet)
+            self.assertNotIn('MAIN_PROOF_CANARY', serialized)
+            self.assertNotIn('DEEP_INTERFACE_CANARY', serialized)
+
     def test_materializes_over_empty_caller_directory(self):
         destination = self.root / 'delivery'
         destination.mkdir()

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -211,6 +212,27 @@ def theorem_key(row):
     return tuple(evidence(row.get(field), field=field) for field in ("id", "sha256", "locator"))
 
 
+# An exact literal locator is still required for binding, receipts and confirmed
+# affected-consumer mechanics. Historical evidence lookup is more permissive:
+# a prior judgment about the same numbered result in the same immutable source
+# can be relevant even when one locator names a subsection or appends prose.
+NUMBERED_RESULT = re.compile(
+    r"^\s*(theorem|proposition|lemma|corollary)\s+"
+    r"((?:[IVXLCDM]+\.)?\d+(?:\.\d+)*)(?=\s|[(:,;\[]|$|\.(?!\d))",
+    re.IGNORECASE,
+)
+
+
+def related_theorem_evidence(left, right):
+    if left == right:
+        return True
+    if left[:2] != right[:2]:
+        return False
+    labels = [NUMBERED_RESULT.match(key[2]) for key in (left, right)]
+    return bool(all(labels) and tuple(x.casefold() for x in labels[0].group(1, 2))
+                == tuple(x.casefold() for x in labels[1].group(1, 2)))
+
+
 def source_theorem_keys(rows):
     return {(row["id"], row["sha256"], locator) for row in rows
             for locator in row.get("locators", row.get("cited_locations_physical_pages", {}))}
@@ -227,11 +249,12 @@ def review_action(state, component, review):
         uses = checked.get("theorem_uses")
         keys = source_theorem_keys(rows) if uses is None else {theorem_key(row) for row in uses}
         prior = [item for cid, result in state.get("external_theorem_results", {}).items()
-                 if cid != component for item in result["theorems"] if theorem_key(item) in keys]
+                 if cid != component for item in result["theorems"]
+                 if any(related_theorem_evidence(theorem_key(item), key) for key in keys)]
         confirmed = [{"finding": event["finding"], "evidence": event["evidence"],
                       "verification": event["verification"]}
                      for event in state["history"] if event["kind"] == "external-theorem-defect-confirmed"
-                     and theorem_key(event["finding"]) in keys]
+                     and any(related_theorem_evidence(theorem_key(event["finding"]), key) for key in keys)]
         context = {"theorem_sources": rows, "theorem_uses": uses, "prior_theorem_judgments": prior,
                    "confirmed_theorem_defects": confirmed, "supplemental": supplemental}
     return role_action(state, "reviewer", round=state["round"]["id"], component=component,

@@ -741,8 +741,25 @@ def review_payload(main, cid, gate):
         'current_text': body, 'ambient': [item(dep) for dep in component['ambient']],
         'direct_statement_interfaces': [item(dep) for dep in deps],
     }
+    if gate in LITERATURE_GATES:
+        # Structural provenance only: no paired proof content or review verdict.
+        # This distinguishes a reference to a locally paired statement from a
+        # labelled interface owned by a convention.
+        out['referenced_interface_owners'] = [
+            {'label': label, 'owner': owner, 'owner_type': byid[owner]['type'],
+             'has_separate_paired_proof': byid[owner]['type'] == 'statement'
+                                          and bool(byid[owner].get('paired'))}
+            for label, owner in component['reference_labels'].items()
+            if owner in byid
+        ]
     if component['type'] == 'proof':
+        paired = byid[component['paired']]
         out['paired_statement'] = item(component['paired'])
+        # The exact obligation is supplied, so its explicitly referenced Statement
+        # interfaces are needed to interpret that obligation. No recursive expansion.
+        out['paired_statement_direct_interfaces'] = [
+            item(dep) for dep in paired['deps'] if dep not in deps
+        ]
     if component['type'] == 'statement':
         if gate in LITERATURE_GATES:
             interface_keys = cited_keys(body)
