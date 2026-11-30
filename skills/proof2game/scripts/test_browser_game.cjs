@@ -10,7 +10,7 @@ class MemoryStorage{
 const game=()=>({schema:1,id:'synthetic',snapshot_digest:'synthetic',model:'deepseek-flash',reasoning_effort:'medium',project_type:'unpublished',references:[],snapshot_files:{'snapshot/main.tex':'fixture'},manuscript:{files:['snapshot/main.tex']},levels:[{id:'result',type:'statement',paired:'proof',parent:null,text:'A synthetic statement',source_file:'snapshot/main.tex'},{id:'proof',type:'proof',paired:'result',parent:'result',text:'Synthetic proof',source_file:'snapshot/main.tex'}],chinese:{files:['translation/zh/main.tex'],levels:{result:{title:'结论',text:'合成结论'},proof:{title:'证明',text:'合成证明'}}}});
 function fixtureGame(){const value=game();value.snapshot_files['translation/zh/main.tex']='fixture';return value;}
 const none={kind:'none',scope:'partial',description:'',quote:'',level_id:null};
-const answer=(extra={})=>({message:'A short explanation.',step_goal:'Understand this passage',phase:'step',understanding:none,...extra});
+const answer=(extra={})=>({message:'A short explanation.',step_goal:'I understand this passage',predicted_question:'Which assumption matters here?',phase:'step',understanding:none,...extra});
 function tutorReply(fields) {
   return Response.json({choices:[{finish_reason:'stop', message:{content:JSON.stringify(answer(fields))}}]});
 }
@@ -29,6 +29,7 @@ async function setup(options={}){
    if (promptText(JSON.parse(init.body)).startsWith('Respond to')) {
      delete result.phase;
      delete result.step_goal;
+     delete result.predicted_question;
    }
    return finalResponse(JSON.stringify(result));
  });
@@ -179,16 +180,16 @@ test('a rejected tutor key pauses the original question and resumes it once afte
   assert.deepEqual(result.progress.levels.result.chat.messages.map(row=>row.content),['Explain this formula.','Confirmed receipt.']);
   assert.equal(f.verificationCalls.length,3);
 });
-test('completion order, undo and snapshot validation survive browser saves',async()=>{
+test('completion order, restart and snapshot validation survive browser saves',async()=>{
  const f=await setup();let result=await f.act('understand_all');assert.equal(result.level_status.proof,'open');
- result=await f.act('undo_action',{target_id:result.undo.id});assert.equal(result.level_status.proof,'hidden');
+ result=await f.act('restart');assert.equal(result.level_status.proof,'hidden');
  await f.act('save_create',{label:'checkpoint'});await f.act('understand_all');let saved=await f.engine.request('/api/saves');await f.act('save_load',{save_id:saved.saves[0].id});
  assert.deepEqual((await f.engine.request('/api/game')).progress.completed,[]);
  const value=await f.engine.request('/api/save/export');value.progress.game_id='wrong';await assert.rejects(f.act('save_import',{save:value}),/snapshot/);
  assert.deepEqual((await f.engine.request('/api/game')).progress.completed,[]);
 });
 
-test('a proof branches to its direct subresults while old saves keep manuscript order', async () => {
+test('a proof branches to its direct subresults while current saves keep manuscript order', async () => {
   const value = fixtureGame();
   delete value.chinese;
   const convention = (id, scope, owner, parent) => ({id, type:'convention', structural_path:scope, owner, parent, text:id});
@@ -211,8 +212,8 @@ test('a proof branches to its direct subresults while old saves keep manuscript 
   assert.deepEqual(initial.game.levels.map(level => level.parent), expectedParents);
   assert.deepEqual(value, before);
 
+  for(const id of ['global','root','local'])await game.act('understand_all',{level_id:id});
   const oldSave = await game.engine.request('/api/save/export');
-  oldSave.progress.completed = ['global', 'root', 'local'];
   let state = await game.act('save_import', {save:oldSave});
   assert.deepEqual(state.progress.completed, oldSave.progress.completed);
   assert.equal(state.level_status.left, 'open');
@@ -275,12 +276,10 @@ test('the passage button accepts the next lesson even if the tutor invents a who
   assert.deepEqual(guide.understanding.map(event => [event.level_id, event.scope]), [['result', 'passage']]);
   assert.deepEqual(result.progress.completed, []);
   assert.equal(result.level_status.proof, 'hidden');
-  assert.equal(result.undo.action, 'understand');
+  assert.equal(result.round_choices.result[0].action, 'understand');
 
   await assert.rejects(fixture.act('message', {message:'Please explain.'}), /current player message/);
-  const restored = await fixture.act('undo_action', {target_id:result.undo.id});
-  assert.deepEqual(restored.progress.levels.result.messages, before.progress.levels.result.messages);
-  assert.equal(restored.progress.levels.result.understanding?.length || 0, 0);
+
 });
 
 test('a passage is saved before the tutor replies and a retry after reload adds only the next explanation', async () => {
@@ -305,7 +304,7 @@ test('a passage is saved before the tutor replies and a retry after reload adds 
   assert.deepEqual(guide.messages.map(row => row.role), ['assistant', 'user']);
   assert.deepEqual(guide.understanding.map(event => event.scope), ['passage']);
   assert.equal(guide.messages.at(-1).confirms, 0);
-  assert.equal(pending.undo.id, 'confirm-passage');
+  assert.equal(pending.round_choices.result[0].action, 'understand');
 
   const restored = await setup({storage:fixture.storage});
   assert.deepEqual((await restored.engine.request('/api/game')).progress, pending.progress);
@@ -315,12 +314,10 @@ test('a passage is saved before the tutor replies and a retry after reload adds 
   assert.deepEqual(resumed.messages.map(row => row.role), ['assistant', 'user', 'assistant']);
   assert.deepEqual(resumed.understanding, guide.understanding);
   assert.deepEqual(result.progress.completed, []);
-  assert.deepEqual(result.undo, pending.undo);
+  assert.deepEqual(result.round_choices, pending.round_choices);
   await restored.act('continue', {request_id:'retry-generation'});
   assert.equal(restored.calls.length, 1);
-  const undone = await restored.act('undo_action', {target_id:result.undo.id});
-  assert.deepEqual(undone.progress.levels.result.messages, before.progress.levels.result.messages);
-  assert.equal(undone.progress.levels.result.understanding?.length || 0, 0);
+
 });
 test('different tabs reject stale actions and keep confirmed newer progress',async()=>{
  const storage=new MemoryStorage(),a=await setup({storage}),b=await setup({storage});const before=await b.engine.request('/api/game');await a.act('understand_all');
@@ -332,15 +329,14 @@ test('guide, regular chat and language state remain distinct across reload',asyn
  await f.act('message',{mode:'chat',message:'Please explain the notation.'});await f.act('language',{language:'中文'});
  const next=await setup({storage:f.storage}),value=await next.engine.request('/api/game');assert.equal(value.progress.language,'中文');assert.equal(value.progress.levels.result.messages.length,1);assert.equal(value.progress.levels.result.chat.messages.length,2);
 });
-test('opening Guide from the map preserves the previous undo target', async () => {
-  const fixture = await setup();
-  const explicit = await fixture.act('mode', {mode: 'chat'});
-  assert.equal(explicit.undo.action, 'mode');
-  const navigation = await fixture.act('mode', {mode: 'guide', navigation: true});
-  assert.equal(navigation.progress.levels.result.mode, 'guide');
-  assert.deepEqual(navigation.undo, explicit.undo);
-  assert.equal(fixture.calls.length, 0);
+test('switching views never creates a Guide response', async () => {
+  const fixture=await setup();
+  await fixture.act('mode',{mode:'chat'});
+  const result=await fixture.act('mode',{mode:'guide',navigation:true});
+  assert.deepEqual(result.round_choices,{});
+  assert.equal(fixture.calls.length,0);
 });
+
 test('malformed or truncated tutor output preserves progress',async()=>{
  for(const content of ['not JSON',JSON.stringify({message:'incomplete'})]){
   const f=await setup({fetcher:async()=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content}}]})})}); await assert.rejects(f.act('start'));assert.equal((await f.engine.request('/api/game')).progress.revision,0);
@@ -354,45 +350,6 @@ test('a pending reply cannot overwrite progress changed in another tab',async()=
  await new Promise(resolve=>setImmediate(resolve));await b.act('understand_all');
  await a.engine.request('/api/game');finish();await rejected;
  assert.deepEqual((await a.engine.request('/api/game')).progress.completed,['result']);
-});
-
-test('undo cancels a pending passage without committing its late reply or starting a replacement request', async () => {
-  for (const usePrefetch of [false, true]) {
-    const requested = Promise.withResolvers();
-    const pendingReply = Promise.withResolvers();
-    let calls = 0;
-    const fixture = await setup({fetcher:async (url, {signal}) => {
-      calls++;
-      if (calls === 1) return tutorReply({message:'First passage.'});
-      if (calls > 2) return tutorReply({message:'Unwanted replacement.'});
-      if (usePrefetch) {
-        signal.addEventListener('abort', () => pendingReply.reject(signal.reason), {once:true});
-      }
-      requested.resolve();
-      return pendingReply.promise;
-    }});
-    const before = await fixture.act('start');
-    if (usePrefetch) await fixture.act('prefetch');
-    const cancelled = assert.rejects(fixture.act('understand'), /withdrawn|cancelled/i);
-    await requested.promise;
-    const deadline = Date.now() + 3000;
-    let pending = await fixture.engine.request('/api/game');
-    while (!pending.connection.busy) {
-      assert.ok(Date.now() < deadline, 'The click should consume the pending prefetch');
-      await new Promise(resolve => setImmediate(resolve));
-      pending = await fixture.engine.request('/api/game');
-    }
-    const undone = await fixture.act('undo_action', {target_id:pending.undo.id});
-    if (!usePrefetch) pendingReply.resolve(tutorReply({message:'Late explanation.'}));
-    await cancelled;
-    assert.equal(calls, 2);
-    const result = await fixture.engine.request('/api/game');
-    assert.deepEqual(result.progress, undone.progress);
-    assert.deepEqual(result.progress.levels.result.messages, before.progress.levels.result.messages);
-    assert.equal(result.progress.levels.result.phase, 'step');
-    assert.equal(result.progress.levels.result.understanding?.length || 0, 0);
-    assert.deepEqual(result.undo, before.undo);
-  }
 });
 
 test('repeated save imports use bounded, content-free action receipts',async()=>{
@@ -449,7 +406,7 @@ test('one-click saves sort by time and retain separate undoable deletion and rep
   assert(loaded.save_recovery.id);
   const recovered=await f.act('save_recover',{recovery_id:loaded.save_recovery.id});
   assert.deepEqual(recovered.progress.completed,['result']);
-  assert.equal(recovered.undo.action,'understand_all');
+  assert.deepEqual(recovered.progress.completed,['result']);
   const imported=await f.act('save_import',{save:blank});
   assert.deepEqual(imported.progress.completed,[]);
   const reopened=await setup({storage:f.storage});
@@ -530,91 +487,24 @@ test('the public topic update precedes a Chat answer without adding player messa
   assert.equal(state.pending_topic,null);
 });
 
-test('old illustrated conversations load as text while original manual and recovery snapshots retain their attachments',async()=>{
-  const original=await setup();
-  await original.act('start');
-  await original.act('mode',{mode:'chat'});
-  await original.act('message',{mode:'chat',message:'What is the relation?'});
-  await original.act('mode',{mode:'guide'});
-  await original.act('understand_all');
-  const legacy=await original.engine.request('/api/save/export');
-  const guide=legacy.progress.levels.result;
-  const guideText=guide.messages[0].content;
-  const oldPng='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9cAAAAASUVORK5CYII=';
-  guide.messages[0].images=[{after_paragraph:0,alt:'Old diagram',data_url:oldPng}];
-  guide.messages[0].image_retry=true;
-  guide.chat.messages[1].content='';
-  guide.chat.messages[1].image={
-    alt:'A blue circle',
-    svg:'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400"><rect width="640" height="400" fill="#fff"/><circle cx="100" cy="100" r="40" fill="none" stroke="#366f9a" stroke-width="2.5"/></svg>',
-  };
-  const id=crypto.randomUUID(), recoveryId=crypto.randomUUID();
-  const storage=new MemoryStorage();
-  const key=original.engine.storageKey;
-  const oldRecord=JSON.stringify({
-    storage_version:2,
-    state:{progress:legacy.progress,generation:1,
-      saves:{[id]:{id,label:legacy.label,created_at:legacy.created_at,completed_count:1,sequence:legacy.progress.revision}},
-      recovery:{[recoveryId]:{id:recoveryId,action:'save_import',created_at:legacy.created_at}}},
-    files:{[id]:legacy,[recoveryId]:legacy},
-  });
-  storage.setItem(key,oldRecord);
-  const reopened=await setup({storage});
-  const fresh=await setup();
-  function check(progress) {
-    const level=progress.levels.result;
-    assert.deepEqual(progress.completed,['result']);
-    assert.deepEqual(level.understanding,guide.understanding);
-    assert.equal(level.messages.length,guide.messages.length);
-    assert.equal(level.messages[0].content,guideText);
-    assert.equal(level.chat.messages.length,2);
-    assert.match(level.chat.messages[1].content,/A blue circle/);
-    assert.doesNotMatch(JSON.stringify(progress),/data:image|"(?:image|images|image_retry)":/);
-  }
-  check((await reopened.engine.request('/api/game')).progress);
-  check((await reopened.engine.request('/api/saves/'+id+'/download')).progress);
-  check((await reopened.engine.request('/api/save/export')).progress);
-  assert.equal(storage.getItem(key),oldRecord,'reading old snapshots must preserve the original data');
-  const loaded=await reopened.act('save_load',{save_id:id});
-  check(loaded.progress);
-  const recovered=await reopened.act('save_recover',{recovery_id:recoveryId});
-  check(recovered.progress);
-  const saved=await reopened.act('save_create');
-  const newId=saved.saves.find(record=>record.id!==id).id;
-  const {files}=JSON.parse(storage.getItem(key));
-  assert.deepEqual(files[id],legacy);
-  assert.deepEqual(files[recoveryId],legacy);
-  check(files[newId].progress);
-  check(files[loaded.save_recovery.id].progress);
-  const undone=await reopened.act('undo_action',{target_id:recovered.undo.id});
-  assert.deepEqual(undone.progress.completed,[]);
-  assert.doesNotMatch(JSON.stringify(undone.progress),/data:image|"(?:image|images|image_retry)":/);
-  check((await fresh.act('save_import',{save:legacy})).progress);
-  check((await fresh.engine.request('/api/save/export')).progress);
-  assert.equal(reopened.calls.length+fresh.calls.length,0);
-});
-
-test('a legacy portable save exceeding 16 MiB imports as a compact text save',async()=>{
-  // A valid PNG with a large ancillary text chunk, independent of any image provider.
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwNjYGAAE2AJp53qClAAAAAElFTkSuQmCC','base64');
-  const data=Buffer.alloc(4600000,97);data.write('Comment\0');
-  const chunk=Buffer.alloc(data.length+12);chunk.writeUInt32BE(data.length);chunk.write('tEXt',4);data.copy(chunk,8);
-  chunk.writeUInt32BE(0x06839c66,chunk.length-4); // CRC of the tEXt type and these fixed comment bytes.
-  const image='data:image/png;base64,'+Buffer.concat([png.subarray(0,-12),chunk,png.subarray(-12)]).toString('base64');
+test('old formats and incomplete histories preserve the current game, source file and independent save', async()=>{
   const f=await setup();
-  const save=await f.engine.request('/api/save/export');
-  const passage='First.\n\nSecond.\n\nThird.';
-  save.progress.levels.result={phase:'step',messages:[{role:'assistant',content:passage,
-    images:[0,1,2].map(after_paragraph=>({data_url:image,alt:'Example '+after_paragraph,after_paragraph}))}]};
-  assert(Buffer.byteLength(JSON.stringify(save))>16*1024*1024);
-  await f.act('save_import',{save});
+  await f.act('start');
   const id=(await f.act('save_create')).saves[0].id;
-  const compact=await f.engine.request('/api/saves/'+id+'/download');
-  assert(Buffer.byteLength(JSON.stringify(compact))<16*1024);
-  const device=await setup();
-  const restored=await device.act('save_import',{save:compact});
-  assert.deepEqual(restored.progress.levels.result.messages,[{role:'assistant',content:passage}]);
-  assert.equal(f.calls.length+device.calls.length,0);
+  const original=await f.engine.request('/api/saves/'+id+'/download');
+  const stored=f.storage.getItem(f.engine.storageKey);
+  for(const modify of [
+    value=>{value.schema=1;value.kind='mathgrove-save';},
+    value=>{value.progress.learning_history=[];},
+    value=>{delete value.progress.levels.result.messages[0].predicted_question;},
+  ]){
+    const source=structuredClone(original);modify(source);
+    const bytes=JSON.stringify(source);
+    await assert.rejects(f.act('save_import',{save:source}),/format|history|board/i);
+    assert.equal(JSON.stringify(source),bytes);
+    assert.equal(f.storage.getItem(f.engine.storageKey),stored);
+  }
+  assert.deepEqual(await f.engine.request('/api/saves/'+id+'/download'),original);
 });
 
 test('JSON mode retries an empty or malformed reply once without tools',async()=>{
@@ -651,4 +541,129 @@ test('fenced JSON final replies parse without a second provider call',async()=>{
   const result=await f.act('start');
   assert.equal(calls,1);
   assert.equal(result.progress.levels.result.messages[0].content,'A short explanation.');
+});
+
+test('a historical choice reuses the recorded board or commits a new global route only after a valid reply', async()=>{
+  const contexts=[];
+  let failBranch=false;
+  const f=await setup({fetcher:async(_url,init)=>{
+    const prompt=promptText(JSON.parse(init.body));
+    const context=JSON.parse(prompt.split('CONTEXT DATA:\n')[1].split('\nReturn ONLY')[0]);
+    contexts.push(context);
+    if(failBranch) return new Response(null,{status:503});
+    if(context.mode==='chat')return finalResponse(JSON.stringify({message:'Private to the old route.',understanding:none}));
+    return tutorReply({message:'Board '+contexts.length,step_goal:'I understand point '+contexts.length,
+      predicted_question:'Why does point '+contexts.length+' follow?'});
+  }});
+  await f.act('enter');
+  await f.act('start');
+  await f.act('understand',{round_index:0});
+  await f.act('understand_all');
+  await f.act('mode',{level_id:'proof',mode:'chat'});
+  await f.act('message',{level_id:'proof',mode:'chat',message:'Second level discussion.'});
+  const checkpoint=(await f.act('save_create')).saves[0].id;
+  const original=(await f.engine.request('/api/save/export')).progress;
+  const beforeCount=contexts.length;
+  assert.equal((await f.act('understand',{round_index:0})).reused_round,true);
+  assert.equal(contexts.length,beforeCount);
+  assert.deepEqual((await f.engine.request('/api/save/export')).progress,original);
+  failBranch=true;
+  await assert.rejects(f.act('predict',{round_index:0}),/503/);
+  assert.deepEqual((await f.engine.request('/api/save/export')).progress,original);
+  assert.deepEqual(contexts.at(-1).other_level_conversations,{});
+  assert.equal(contexts.at(-1).player_message,'Why does point 1 follow?');
+  assert.equal(contexts.at(-1).current_conversation.length,2);
+  failBranch=false;
+  const changed=await f.act('predict',{round_index:0});
+  assert.deepEqual(changed.progress.completed,[]);
+  assert.equal(changed.progress.levels.proof,undefined);
+  assert.equal(changed.level_status.proof,'hidden');
+  assert.equal(changed.progress.levels.result.understanding,undefined);
+  assert.equal(changed.round_choices.result[0].action,'predict');
+  const second=(await f.act('save_create')).saves[0].id;
+  const portable=await f.engine.request('/api/save/export');
+  const fresh=await setup();
+  await fresh.act('language',{language:'中文'});
+  await fresh.act('save_import',{save:portable});
+  const branched=await fresh.act('message',{round_index:0,message:'A different question'});
+  assert.equal(branched.progress.language,'中文');
+  assert.equal(branched.progress.levels.result.messages[1].content,'A different question');
+  assert.equal((await fresh.act('message',{round_index:0,message:'A different question'})).reused_round,true);
+  assert.equal(fresh.calls.length,1);
+  const replay=await f.act('save_load',{save_id:checkpoint});
+  assert.deepEqual(replay.progress.levels,original.levels);
+  assert.equal(replay.level_status.proof,'open');
+  const reset=await f.act('restart');
+  assert.deepEqual(reset.progress.levels,{});
+  assert.equal(reset.level_status.proof,'hidden');
+  assert.equal(reset.saves.length,2);
+  assert.deepEqual((await f.act('save_load',{save_id:second})).round_choices,changed.round_choices);
+  assert.deepEqual((await f.act('save_load',{save_id:checkpoint})).progress.completed,['result']);
+});
+test('an obsolete reply cannot commit a historical replacement over another tab', async()=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  let suspend=false;
+  const f=await setup({fetcher:async()=>{
+    if(suspend){entered.resolve();await release.promise;}
+    return tutorReply({});
+  }});
+  await f.act('start');
+  await f.act('understand',{round_index:0});
+  await f.act('understand_all');
+  const secondTab=await setup({storage:f.storage});
+  suspend=true;
+  const branch=f.act('predict',{round_index:0});
+  await entered.promise;
+  const later=await secondTab.act('start',{level_id:'proof'});
+  release.resolve();
+  await assert.rejects(branch,/changed|cancel|withdraw/i);
+  assert.deepEqual((await f.engine.request('/api/game')).progress,later.progress);
+});
+test('only buttons complete a level and restart also covers direct completion without an opening', async()=>{
+  const chat='I understand this whole level.';
+  const evidence={kind:'confirm',scope:'level',description:'This whole level',level_id:'result',quote:chat};
+  const f=await setup({fetcher:async(_url,init)=>{
+    const prompt=promptText(JSON.parse(init.body));
+    return prompt.startsWith('Respond to') ? finalResponse(JSON.stringify({message:'Thank you.',understanding:evidence})):
+      tutorReply({phase:'goal_confirmation',understanding:prompt.includes('"action":"message"')?evidence:none});
+  }});
+  await f.act('enter');
+  await f.act('understand_all');
+  const direct=await f.act('restart');
+  assert.deepEqual(direct.progress.completed,[]);
+  assert.equal(direct.level_status.proof,'hidden');
+  assert.equal(f.calls.length,0);
+  await f.act('start');
+  const guide=await f.act('message',{round_index:0,message:chat});
+  assert.deepEqual(guide.progress.completed,[]);
+  await f.act('mode',{mode:'chat'});
+  const regular=await f.act('message',{mode:'chat',message:chat});
+  assert.deepEqual(regular.progress.completed,[]);
+  assert.equal(regular.progress.levels.result.chat.understanding,undefined);
+  await f.act('mode',{mode:'guide'});
+  const complete=await f.act('complete',{round_index:2});
+  assert.deepEqual(complete.progress.completed,['result']);
+});
+
+test('a response changed after completing from Original while Chat was selected rewinds later levels', async()=>{
+  const f=await setup();
+  await f.act('start');
+  await f.act('mode',{mode:'chat'});
+  await f.act('understand_all',{mode:'chat'});
+  await f.act('start',{level_id:'proof'});
+  await f.act('mode',{mode:'guide'});
+  const result=await f.act('predict',{round_index:0});
+  assert.equal(result.progress.levels.proof,undefined);
+  assert.deepEqual(result.progress.completed,[]);
+  assert.deepEqual(result.round_choices.result[0],{action:'predict'});
+});
+test('an opening and a confirmed next step each reuse the matching background request',async()=>{
+  const f=await setup();
+  await f.act('prefetch');
+  await f.act('enter');
+  await f.act('start');
+  assert.equal(f.calls.length,1);
+  await f.act('prefetch');
+  await f.act('understand',{round_index:0});
+  assert.equal(f.calls.length,2);
 });

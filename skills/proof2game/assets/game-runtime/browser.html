@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self' https://api.deepseek.com; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light">
@@ -13,10 +13,11 @@
   <script defer src="./vendor/auto-render.min.js"></script>
   <script type="module" src="./browser-entry.mjs"></script>
 </head>
-<body>
+<body class="board-game">
+  <div class="game-shell">
   <header class="topbar">
     <a class="wordmark" data-i18n-label="home" href="./" aria-label="Proof2Game home"><span class="brand-mark" aria-hidden="true">✳</span> Proof2Game<span class="brand-dot">.</span></a>
-    <div class="header-tools"><select id="language-map" class="plain-button language-menu" aria-label="Language" hidden><option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option></select><div class="save-tools"><button id="undo-map" data-i18n="undo" class="plain-button" type="button" disabled>Undo last action</button><button id="save-game" data-i18n="saveGame" class="plain-button" type="button">Save game</button><button id="open-saves" data-i18n="savedGames" class="plain-button" type="button">Saved games</button></div><button id="connection-check" class="connection-button" type="button" title="AI Connection">AI Connection <span id="connection-state">·</span></button><span class="local-pill"><i></i><span data-i18n="local">Saved on this device</span></span></div>
+    <div class="header-tools"><select id="language-map" class="plain-button language-menu" aria-label="Language" hidden><option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option></select><div class="save-tools"><button id="save-game" data-i18n="saveGame" class="plain-button" type="button">Save game</button><button id="open-saves" data-i18n="savedGames" class="plain-button" type="button">Saved games</button></div><button id="connection-check" class="connection-button" type="button" title="AI Connection">AI Connection <span id="connection-state">·</span></button><span class="local-pill"><i></i><span data-i18n="local">Saved on this device</span></span></div>
   </header>
   <div id="save-toast" class="save-toast" role="status" hidden></div>
   <main>
@@ -38,27 +39,44 @@
       <div class="map-scroll" id="map-scroll" tabindex="0"><div class="forest" id="forest"><p class="loading-copy" id="loading-copy" data-i18n="loading">Loading the map…</p></div></div>
     </section>
   </main>
+  </div>
   <dialog id="level-dialog" class="level-dialog" data-panel="guide" aria-labelledby="level-title">
     <div class="mobile-level-toolbar">
-      <nav class="mobile-history" data-i18n-label="history" aria-label="Level history">
-        <button id="mobile-back" class="mobile-icon" type="button" data-i18n-label="back" data-i18n-title="back" aria-label="Back" title="Back" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
-        <button id="mobile-forward" class="mobile-icon" type="button" data-i18n-label="forward" data-i18n-title="forward" aria-label="Forward" title="Forward" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button>
+      <nav class="mobile-history" data-i18n-label="referenceHistory" aria-label="Reference navigation">
+        <button id="mobile-back" class="mobile-icon" type="button" data-i18n-label="referenceBack" data-i18n-title="referenceBack" aria-label="Back" title="Back" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
+        <button id="mobile-forward" class="mobile-icon" type="button" data-i18n-label="referenceForward" data-i18n-title="referenceForward" aria-label="Forward" title="Forward" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button>
       </nav>
       <div class="mobile-panels" role="group" data-i18n-label="level" aria-label="Level">
-        <button id="mobile-content" type="button" aria-pressed="false" aria-controls="component-panel" data-i18n="mobileContent">Content</button>
+        <button id="mobile-content" type="button" aria-pressed="false" aria-controls="component-panel" data-i18n="original">Original</button>
         <button id="mobile-guide" type="button" aria-pressed="true" aria-controls="chat-panel" data-i18n="mobileGuide">Guide</button>
         <button id="mobile-chat" type="button" aria-pressed="false" aria-controls="chat-panel" data-i18n="mobileChat">Chat</button>
       </div>
       <div class="mobile-actions">
-        <button id="mobile-undo" class="mobile-icon" type="button" data-i18n-label="undo" data-i18n-title="undo" aria-label="Undo last action" title="Undo last action" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6 4 11l5 5M5 11h9a5.5 5.5 0 0 1 5.5 5.5"/></svg></button>
+        <div class="save-tools level-save-tools"><button id="save-game-level" data-i18n="saveGame" class="plain-button" type="button">Save game</button><button id="open-saves-level" data-i18n="savedGames" class="plain-button" type="button">Saved games</button></div><span id="level-save-status" class="save-inline-status" role="status"></span>
+        <select id="language-level" class="plain-button language-menu" aria-label="Language" hidden><option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option></select>
+
         <button id="close-level-small" class="mobile-icon" type="button" data-i18n-label="close" data-i18n-title="close" aria-label="Close level" title="Close level"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
     </div>
     <div id="level-error" class="notice error" role="alert" hidden></div>
     <div class="level-layout">
-      <aside id="component-panel" class="goal-panel component-panel"><div class="component-heading"><nav class="level-navigation" data-i18n-label="history" aria-label="Level history"><button id="level-back" data-i18n-title="back" data-i18n-label="back" class="plain-button" type="button" aria-label="Back" title="Back">←</button><button id="level-forward" data-i18n-title="forward" data-i18n-label="forward" class="plain-button" type="button" aria-label="Forward" title="Forward">→</button></nav><p id="mobile-level-meta" class="mobile-level-meta"></p><h2 id="level-title"></h2></div><div class="component-scroll"><div id="level-original" class="original-text math-content"></div><div id="level-images" class="level-images"></div></div><div class="component-footer"><button id="understand-all" class="whole-button component-confirmation" type="button"></button></div></aside>
-      <section id="chat-panel" class="chat-panel" data-i18n-label="conversation" aria-label="AI conversation"><header class="chat-header"><div><div class="chat-modes" data-i18n-label="conversationMode" role="group" aria-label="Conversation mode"><button id="mode-guide" data-i18n="guideMode" class="chat-mode" type="button" aria-pressed="true">Step by step guide</button><button id="mode-chat" data-i18n="chatMode" class="chat-mode" type="button" aria-pressed="false">Regular chat</button></div><select id="language-level" class="plain-button language-menu" aria-label="Language" hidden><option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option></select><div class="save-tools level-save-tools"><button id="undo-level" data-i18n="undo" class="plain-button" type="button" disabled>Undo last action</button><button id="save-game-level" data-i18n="saveGame" class="plain-button" type="button">Save game</button><button id="open-saves-level" data-i18n="savedGames" class="plain-button" type="button">Saved games</button></div><span id="level-save-status" class="save-inline-status" role="status"></span></div><button class="close-button" id="close-level" type="button" aria-label="Close level">×</button></header><div class="messages" id="messages" aria-live="polite" aria-relevant="additions text"></div><div id="tutor-progress" class="tutor-progress" role="status" hidden></div><div id="step-controls" class="step-controls"></div><form id="chat-form" class="chat-form"><label class="sr-only" for="chat-input" data-i18n="inputLabel">Tell the AI what is on your mind</label><div class="composer"><textarea id="chat-input" rows="2" placeholder="What feels unclear? Or tell me we can take bigger steps…" maxlength="20000"></textarea><button id="send-message" class="send-button" type="submit" aria-label="Send message">↑</button></div><p class="composer-hint" data-i18n="composerHint">Ask anything. If it feels easy, ask your guide to take bigger steps.</p></form></section>
+      <aside id="component-panel" class="goal-panel component-panel"><div class="component-heading"><nav class="level-navigation" data-i18n-label="referenceHistory" aria-label="Reference navigation"><button id="level-back" data-i18n-title="back" data-i18n-label="back" class="plain-button" type="button" aria-label="Back" title="Back">←</button><button id="level-forward" data-i18n-title="forward" data-i18n-label="forward" class="plain-button" type="button" aria-label="Forward" title="Forward">→</button></nav><p id="mobile-level-meta" class="mobile-level-meta"></p><h2 id="level-title"></h2></div><div class="component-scroll"><div id="level-original" class="original-text math-content"></div><div id="level-images" class="level-images"></div></div><div class="component-footer"><button id="restart-level" class="plain-button" type="button" data-i18n="restart" disabled>Restart level</button><button id="understand-all" class="whole-button component-confirmation" type="button"></button></div></aside>
+      <section id="chat-panel" class="chat-panel" data-i18n-label="conversation" aria-label="AI conversation"><header class="chat-header"><div><div class="chat-modes" data-i18n-label="conversationMode" role="group" aria-label="Conversation mode"><button id="mode-guide" data-i18n="guideMode" class="chat-mode" type="button" aria-pressed="true">Step by step guide</button><button id="mode-chat" data-i18n="chatMode" class="chat-mode" type="button" aria-pressed="false">Regular chat</button></div></div><button class="close-button" id="close-level" type="button" aria-label="Close level">×</button></header><div class="messages" id="messages" aria-live="polite" aria-relevant="additions text"></div><div id="tutor-progress" class="tutor-progress" role="status" hidden></div><nav id="board-nav" class="board-nav" aria-label="Guide rounds" data-i18n-label="rounds">
+          <button id="round-back" class="plain-button" type="button" data-i18n-label="previousRound" title="Previous board">←</button>
+          <button id="replies-toggle" class="plain-button" type="button" aria-expanded="false" aria-controls="board-choices chat-form" data-i18n="respond">Respond</button>
+          <button id="round-forward" class="plain-button" type="button" data-i18n-label="nextRound" title="Next board">→</button>
+        </nav>
+        <div id="board-choices" class="board-choices" hidden>
+          <button id="board-confirm" class="understand-button math-content" type="button"></button>
+          <button id="board-predict" class="plain-button math-content" type="button"></button>
+        </div>
+        <div id="step-controls" class="step-controls"></div><form id="chat-form" class="chat-form"><label class="sr-only" for="chat-input" data-i18n="inputLabel">Tell the AI what is on your mind</label><div class="composer"><textarea id="chat-input" rows="2" placeholder="What feels unclear? Or tell me we can take bigger steps…" maxlength="20000"></textarea><button id="send-message" class="send-button" type="submit" data-i18n="sendShort" data-i18n-label="send" aria-label="Send message">Send</button></div><p class="composer-hint" data-i18n="composerHint">Ask anything. If it feels easy, ask your guide to take bigger steps.</p></form></section>
     </div>
+  </dialog>
+  <dialog id="restart-dialog" class="save-dialog restart-dialog" aria-labelledby="restart-title">
+    <h2 id="restart-title" data-i18n="restart">Restart level</h2>
+    <p data-i18n="restartImpact">Return to the opening of this level? All learning since you first entered it, including progress in other levels, will be reset. Your manual saves are kept.</p>
+    <div class="save-tools"><button id="cancel-restart" class="plain-button" type="button" data-i18n="cancel">Cancel</button><button id="confirm-restart" class="primary-button" type="button" data-i18n="restart">Restart level</button></div>
   </dialog>
   <dialog id="save-dialog" class="save-dialog" aria-labelledby="save-title">
     <header class="save-dialog-header"><h2 id="save-title" data-i18n="savedGames">Saved games</h2><button id="close-saves" data-i18n-label="closeSaves" class="close-button" type="button" aria-label="Close saved games">×</button></header>

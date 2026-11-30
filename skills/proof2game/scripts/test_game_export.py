@@ -225,8 +225,7 @@ class GameExportTests(unittest.TestCase):
         for retired_asset in ('illustration-tools.mjs', 'guide-diagram.mjs'):
             self.assertFalse((site / retired_asset).exists())
             self.assertNotIn(retired_asset, manifest['files'])
-        portrait = Path(game.__file__).resolve().parents[3] / 'docs/agents/tutor.webp'
-        self.assertEqual((site / 'tutor.webp').read_bytes(), portrait.read_bytes())
+        self.assertFalse((site / 'tutor.webp').exists())
         self.assertFalse((site / 'server.mjs').exists())
         self.assertFalse((site / 'launch.js').exists())
         for name, entry in manifest['files'].items():

@@ -18,6 +18,9 @@ async function check(browserType, device) {
   let page, stage = 'Create browser context';
   const pageErrors = [], unexpected = [], failedRequests = [];
   const requests = {verification:0, guide:0, chat:0, preflight:0};
+  let rejectPrediction=false, holdChat=null;
+  const wideFormula=String.raw`\[s=`+Array.from({length:65},(_,i)=>'x_{'+i+'}').join('+')+String.raw`\]`;
+
   try {
     const context = await browser.newContext({...device, locale:'en-US', reducedMotion:'reduce', serviceWorkers:'block'});
     page = await context.newPage();
@@ -64,11 +67,17 @@ async function check(browserType, device) {
           const instructions = typeof prompt === 'string' ? prompt : prompt[0].text;
           assert(!(body.tools || []).some(tool => /draw|illustrat|image/i.test(tool.function.name)));
           const chat = instructions.startsWith('Respond to');
+          const context=JSON.parse(instructions.split('CONTEXT DATA:\n')[1].split('\nReturn ONLY')[0]);
+          if(rejectPrediction && context.action==='predict')return route.fulfill({status:503,headers:cors});
+          if(chat&&holdChat)await holdChat.promise;
           const reply = {message:chat ? 'A synthetic chat answer.' : 'A synthetic guided explanation.', understanding:noUnderstanding};
           if (chat) requests.chat++;
           else {
             requests.guide++;
-            Object.assign(reply, {phase:'step', step_goal:'Is the convention clear?'});
+            Object.assign(reply, {phase:context.action==='predict'?'goal_confirmation':'step',
+              message:'Board '+requests.guide+' · '+(context.player_message||'A synthetic guided explanation.')+' '+String.raw`\(x^2\)`+(context.action==='start'?'\n\n'+wideFormula:''),
+              step_goal:context.action==='predict'?'I have understood this level.':'I understand the convention '+requests.guide+'.',
+              predicted_question:'Why does this hold in board '+requests.guide+'?'});
           }
           content = JSON.stringify(reply);
         }
@@ -87,8 +96,32 @@ async function check(browserType, device) {
     await page.goto(base.href);
     await expect(house).toBeVisible();
     await expect(page.locator('.level-node')).toHaveCount(1);
-    await expect(page.locator('#next-level')).toBeInViewport({ratio:1});
+    await expect(page.locator('#next-level')).toBeInViewport({ratio:.995});
     await expect(page.locator('#map-scroll')).toBeInViewport({ratio:0.75});
+    const mapBox=()=>page.locator('#map-scroll').evaluate(node=>({rect:node.getBoundingClientRect().toJSON(),scroll:[node.scrollLeft,node.scrollTop],forest:node.firstElementChild.style.transform}));
+    await page.evaluate(async()=>{await document.fonts.ready;await new Promise(requestAnimationFrame);});
+    const priorMap=await mapBox();
+    const hit=await house.boundingBox();
+    const start={x:hit.x+hit.width/2,y:hit.y+hit.height/2};
+    await page.mouse.move(start.x,start.y);await page.mouse.down();
+    await page.mouse.move(start.x+20,start.y+15,{steps:5});await page.mouse.up();
+    const dragged=await house.boundingBox();
+    const dx=dragged.x-hit.x,dy=dragged.y-hit.y;
+    const afterMap=await mapBox();
+    assert(Math.abs(dx-20)<=5 && Math.abs(dy-15)<=5,'map drag follows screen coordinates '+JSON.stringify({dx,dy,priorMap,afterMap}));
+    await expect(keys).toBeHidden();
+    if(browserType===chromium){
+      const cdp=await context.newCDPSession(page);
+      const map=await page.locator('#map-scroll').boundingBox(),cx=map.x+map.width/2,cy=map.y+map.height/2;
+      const scale=()=>page.locator('#forest').evaluate(node=>new DOMMatrix(getComputedStyle(node).transform).a);
+      const before=await scale();
+      const points=spread=>[{x:cx-spread,y:cy,id:1},{x:cx+spread,y:cy,id:2}];
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(20)});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points(35)});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await expect.poll(scale).toBeGreaterThan(before*1.2);
+      await expect(keys).toBeHidden();await cdp.detach();
+    }
     await page.locator('#next-level').tap();
     await expect(focused).toBeVisible();
     await expect(keys).toBeHidden();
@@ -103,20 +136,57 @@ async function check(browserType, device) {
     await expect(keys).toBeHidden();
     await expect(guide).toHaveAttribute('data-panel','guide');
     stage = 'Read the first Guide passage';
-    const avatar = guide.locator('.guide-confirmation .guide-avatar').first();
-    await expect(avatar).toBeVisible();
-    await avatar.evaluate(image=>image.decode());
-    await expect(guide.locator('#messages')).toContainText('A synthetic guided explanation.');
-    await expect(guide.locator('#messages')).toContainText('Is the convention clear?');
-    await expect(guide.locator('.understand-button').first()).toBeInViewport({ratio:1});
+    const board=guide.locator('.blackboard'),choices=guide.locator('#board-choices');
+    const toggle=guide.locator('#replies-toggle'),input=guide.locator('#chat-input');
+    await expect(board).toContainText('A synthetic guided explanation.');
+    await expect(board.locator('.katex').first()).toBeVisible();
+    const display=board.locator('.rendered-equation').first();
+    await expect.poll(()=>display.evaluate(node=>node.parentElement.dataset.fadeRight)).toBe('true');
+    await display.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
+    await expect.poll(()=>display.evaluate(node=>[node.parentElement.dataset.fadeLeft,node.parentElement.dataset.fadeRight])).toEqual(['true','false']);
+    await expect(choices).toBeHidden();
     await expect(guide.locator('#chat-form')).toBeHidden();
-    stage = 'Ask a Guide question';
-    await guide.locator('.guide-ask').first().tap();
-    await expect(guide.locator('#chat-input')).toBeVisible();
-    await guide.locator('#chat-input').fill('Please explain this convention.');
+    const firstBoard=await board.textContent();
+    await toggle.tap();
+    const firstConfirm=await guide.locator('#board-confirm').innerText();
+    const firstPrediction=await guide.locator('#board-predict').innerText();
+    await expect(guide.locator('#board-confirm')).toBeInViewport({ratio:.995});
+    await expect(guide.locator('#board-predict')).toBeInViewport({ratio:.995});
+    await expect(guide.locator('#send-message')).toBeInViewport({ratio:.995});
+    const rect=await guide.locator('#messages').evaluate(node=>[node.clientWidth,node.clientHeight]);
+    assert(rect[0]>rect[1]);
+    await expect(page.locator('html')).toHaveAttribute('data-rotated',String(device.viewport.height>device.viewport.width));
+    stage = 'Ask a Guide question and reuse the saved answer';
+    await input.evaluate(node=>{
+      node.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'wei'}));
+      node.value='wei';
+      node.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+      node.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true}));
+      node.closest('form').requestSubmit();
+    });
+    await expect(input).toHaveValue('wei');
+    await expect(guide.locator('#send-message')).toBeDisabled();
+    await input.evaluate(node=>{
+      node.value='为什么';
+      node.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:'为什么'}));
+      node.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      node.dispatchEvent(new KeyboardEvent('keyup',{key:'Enter',bubbles:true}));
+    });
+    await expect(input).toHaveValue('为什么');
+    await input.fill('Please explain this convention.');
     await guide.locator('#send-message').tap();
-    await expect(guide.locator('#chat-form')).toBeHidden();
-    await expect(guide.locator('.guide-confirmation')).toHaveCount(2);
+    await expect(board).toContainText('Please explain this convention.');
+    await expect(choices).toBeHidden();
+    const secondBoard=await board.textContent();
+    await guide.locator('#round-back').tap();
+    await expect(board).toHaveText(firstBoard);
+    await toggle.tap();
+    await expect(guide.locator('#board-confirm')).toHaveText(firstConfirm);
+    await expect(guide.locator('#board-predict')).toHaveText(firstPrediction);
+    await input.fill('Please explain this convention.');
+    await guide.locator('#send-message').tap();
+    await expect(board).toHaveText(secondBoard);
+    await expect(choices).toBeHidden();
     stage = 'Restore a Chat draft after a map visit';
     await guide.locator('#mobile-chat').tap();
     await expect(guide).toHaveAttribute('data-panel','chat');
@@ -138,9 +208,18 @@ async function check(browserType, device) {
     await guide.locator('#mobile-chat').tap();
     await expect(guide.locator('#chat-input')).toHaveValue('');
     stage = 'Read a text Chat reply to a drawing request';
+    holdChat=Promise.withResolvers();
     await guide.locator('#chat-input').fill('Can you draw a diagram of the convention?');
     await guide.locator('#send-message').tap();
+    await input.fill('Next unsent draft');
+    await expect(guide.locator('#send-message')).toBeDisabled();
+    await page.setViewportSize({width:device.viewport.width,height:device.viewport.height-105});
+    await expect(input).toBeInViewport({ratio:.995});
+    await expect(guide.locator('#send-message')).toBeInViewport({ratio:.995});
+    await page.setViewportSize(device.viewport);
+    holdChat.resolve();
     await expect(guide.locator('#messages')).toContainText('A synthetic chat answer.');
+    await expect(input).toHaveValue('Next unsent draft');
     stage = 'Complete the first level and restore its earlier save';
     await guide.locator('#mobile-content').tap();
     await guide.locator('#understand-all').tap();
@@ -151,6 +230,46 @@ async function check(browserType, device) {
     await expect(progress).toHaveText(/^0\s*\//);
     await page.locator('#save-toast button').tap();
     await expect(progress).toHaveText(/^1\s*\//);
+    await expect(page.locator('#save-dialog')).toBeHidden();
+    stage='Branch an earlier round after visiting the next level';
+    await page.locator('#next-level').tap();
+    const second=page.locator('.level-node').nth(1);
+    await second.tap();
+    await expect(board).toContainText('synthetic guided explanation');
+    await guide.locator('#close-level-small').tap();
+    await page.locator('#map-scroll').focus();
+    for(let i=0;i<6;i++)await page.keyboard.press('-');
+    await house.tap();await house.tap();
+    await guide.locator('#mobile-guide').tap();
+    await guide.locator('#round-back').tap();
+    await toggle.tap();
+    rejectPrediction=true;
+    await guide.locator('#board-predict').tap();
+    await expect(guide.locator('#level-error')).toBeVisible();
+    await expect(progress).toHaveText(/^1\s*\//);
+    await expect(board).toHaveText(firstBoard);
+    rejectPrediction=false;
+    await guide.locator('#board-predict').tap();
+    await expect(board).toContainText(firstPrediction);
+    await expect(progress).toHaveText(/^0\s*\//);
+    await expect(choices).toBeHidden();
+    await toggle.tap();
+    await guide.locator('#board-confirm').tap();
+    await expect(guide).toBeHidden();
+    await expect(progress).toHaveText(/^1\s*\//);
+    stage='Confirm or cancel a level restart';
+    await page.locator('#map-scroll').focus();
+    for(let i=0;i<6;i++)await page.keyboard.press('-');
+    await house.tap();await house.tap();
+    await guide.locator('#mobile-content').tap();
+    await guide.locator('#restart-level').tap();
+    await page.locator('#cancel-restart').tap();
+    await expect(progress).toHaveText(/^1\s*\//);
+    await guide.locator('#restart-level').tap();
+    await page.locator('#confirm-restart').tap();
+    await expect(board).toContainText('synthetic guided explanation');
+    await expect(progress).toHaveText(/^0\s*\//);
+    await expect(page.locator('.level-node')).toHaveCount(1);
     assert.equal(requests.verification, 1);
     assert(requests.guide >= 2);
     assert.equal(requests.chat, 1);
@@ -161,6 +280,10 @@ async function check(browserType, device) {
     const screen = page && await page.evaluate(() => ({
       dialogs: [...document.querySelectorAll('dialog[open]')].map(dialog=>dialog.id),
       panel: document.querySelector('#level-dialog')?.dataset.panel,
+      map: ['#map-scroll','.level-node'].flatMap(selector=>[...document.querySelectorAll(selector)].map(node=>{
+        const rect=node.getBoundingClientRect(),hit=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+        return {id:node.id||node.dataset.levelId,position:[rect.x,rect.y,rect.width,rect.height],hit:hit?.id||hit?.tagName};
+      })),
       providers: [...document.querySelectorAll('.provider-connection')].map(form=>({
         input:form.querySelector('input').id, state:form.querySelector('.provider-status').dataset.state
       })),
@@ -176,6 +299,8 @@ async function check(browserType, device) {
 }
 
 (async () => {
-  await check(chromium, devices['Pixel 7']);
-  await check(webkit, devices['iPhone 13']);
+  for(const [browser,device] of [[chromium,devices['Pixel 7']],[webkit,devices['iPhone 13']]]){
+    await check(browser,device);
+    await check(browser,{...device,viewport:{width:device.viewport.height,height:device.viewport.width}});
+  }
 })().catch(error=>{console.error(error);process.exitCode=1;});

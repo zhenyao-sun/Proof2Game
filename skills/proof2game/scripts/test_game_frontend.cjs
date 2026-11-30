@@ -106,7 +106,7 @@ const frame = {
 };
 let phone = true;
 const layoutContext = {
- document:{querySelectorAll:()=>[frame]}, requestAnimationFrame:fn=>fn(), mobileLayout:()=>phone, t:key=>key,
+ document:{querySelectorAll:()=>[frame]}, requestAnimationFrame:fn=>fn(), boardGame:false, mobileLayout:()=>phone, t:key=>key,
 };
 vm.createContext(layoutContext);
 vm.runInContext(source.slice(source.indexOf('  function updateFormulaEdges'),source.indexOf('  function renderMobileControls')), layoutContext);

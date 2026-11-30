@@ -35,8 +35,8 @@ The Summary opens with one sentence stating the paper’s main contribution. The
 ## What it's like to play
 
 - **Explore the proof village.** Follow the roads between convention stations, statement halls and proof workshops. Completed houses light up. Use **Continue learning** to find your next house, then tap it to enter.
-- **Work through one idea at a time.** In English or Chinese, read a Guide passage, ask a question or confirm that you understand. In Chat, ask follow-up questions about the proof and its formulas.
-- **See the source.** Follow citations to the DOI or official source and use the displayed locator.
+- **Work through one idea at a time.** Read the Guide blackboard in English or Chinese. Open **Respond** to confirm the specific point, choose the suggested question or write your own. Use the arrows to revisit earlier boards. Repeating a response reuses the saved explanation. Choosing another response replaces subsequent learning after the new board arrives.
+- **See the source.** Open **Original** to read the manuscript, follow its references, complete the level directly or restart from its opening. You can also complete the level at the Guide’s closing board. Regular chat is available for open-ended questions.
 - **Pick up where you left off.** Save a checkpoint in one click, restore the progress you had before a load or import, or download your conversations and progress to continue the same game on another device.
 
 ## Meet the team
@@ -96,9 +96,9 @@ Open the shared GitHub Pages link to enter the game directly in your browser. No
 
 You can explore the map and locate the next house immediately. To enter a level, open **AI Connection** and verify your DeepSeek API key. DeepSeek handles Guide and Chat requests and bills your account.
 
-The browser remembers your verified connection. You can change or clear the key in **AI Connection**. The browser sends the key only to DeepSeek. Save files contain your conversations and progress and can be transferred to another device.
+The browser remembers your verified connection. You can change or clear the key in **AI Connection**. The browser sends the key only to DeepSeek. Save files contain your active Guide route, conversations and progress. Transfer a current-format save to the same manuscript snapshot on another device. A tall browser window automatically rotates the entire game into landscape.
 
-Authors can [export and publish a game directory to GitHub Pages](skills/proof2game/references/game.md#publish-the-website) from the approved bilingual snapshot. Existing published games keep their original runtime until their author explicitly requests a new export.
+Authors receive a locally tested landscape website with a working DeepSeek tutor. They choose whether and when to [publish it to GitHub Pages](skills/proof2game/references/game.md#publish-the-website). Existing published games keep their original runtime until their author explicitly requests a new export.
 
 ## Examples
 
