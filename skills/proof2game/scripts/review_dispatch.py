@@ -387,14 +387,19 @@ def main():
     parser.add_argument("--token", required=True)
     parser.add_argument("--receipt", help="Record the supplied receipt file, or - for stdin.")
     parser.add_argument("--session", help="Host session observed returning the receipt.")
+    parser.add_argument("--compact", action="store_true", help="For a recorded receipt, return scheduling metadata instead of full ledger; durable evidence and checks are unchanged.")
     arguments = parser.parse_args()
     if bool(arguments.receipt) != bool(arguments.session):
         parser.error("--receipt and --session must be used together")
+    if arguments.compact and not arguments.receipt:
+        parser.error("--compact is for receipt recording only")
     try:
         if arguments.receipt:
             receipt = (json.load(sys.stdin) if arguments.receipt == "-"
                        else json.loads(Path(arguments.receipt).read_text(encoding="utf-8")))
             result = accept_receipt(arguments.task, arguments.token, arguments.session, receipt)
+            if arguments.compact:
+                result = state.compact_display(result)
         else:
             result = prepare(arguments.task, arguments.token)
     except (KeyError, ValueError, TypeError, OSError) as exc:

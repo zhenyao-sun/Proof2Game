@@ -1768,6 +1768,18 @@ def display(state, *, stale=None, pending=False):
             "stale": stale, "pending_write": pending}
 
 
+
+def compact_display(result):
+    """Project a normal response for scheduling; never change its durable ledger."""
+    ledger = result.get("state")
+    if ledger is None:
+        return result
+    summary = {key: ledger[key] for key in ("schema", "revision", "phase", "tool_release", "safe", "universe")}
+    summary["round"] = {"id": ledger["round"]["id"]} if ledger.get("round") else None
+    summary["snapshot"] = {key: ledger["snapshot"][key] for key in ("snapshot_digest", "cone")}
+    return {**result, "state": summary}
+
+
 def transact(task, request):
     task = resolve_task_path(task)
     path = task / STATE_FILE
@@ -1801,11 +1813,15 @@ def transact(task, request):
         require(request.get("expected_revision") == state["revision"], "stale ledger revision; reload status")
         require(target == state["target"] and live["snapshot_digest"] == live_digest(state),
                 "target or live script changed outside the saved transaction; reject stale results")
-        old = copy.deepcopy(state)
-        before = live_files(task, target) if op in ("apply-candidate", "rollback") else None
+        journal_operation = op in ("apply-candidate", "rollback")
+        # Only manuscript file writes need a pre-mutation ledger for journal recovery.
+        # All other operations mutate a freshly loaded in-memory object and commit atomically.
+        old = copy.deepcopy(state) if journal_operation else None
+        before = live_files(task, target) if journal_operation else None
         writes = operation(task, state, request)
         state["revision"] += 1
         if writes:
+            require(journal_operation, "unexpected manuscript writes for a ledger-only operation")
             journal_writes(task, old, state, before, writes)
             return display(read_json(path))
         atomic_write(path, json_bytes(state))
@@ -1852,6 +1868,7 @@ def main():
     mode.add_argument("--request", type=Path)
     mode.add_argument("--status", action="store_true")
     mode.add_argument("--host-sessions", help="Compare a host agent inventory JSON path or - for stdin.")
+    parser.add_argument("--compact", action="store_true", help="Return scheduling metadata instead of the full ledger; durable state and checks are unchanged.")
     arguments = parser.parse_args()
     try:
         if arguments.host_sessions:
@@ -1861,6 +1878,8 @@ def main():
             request = {"op": "status"} if arguments.status else (
                 read_json(arguments.request) if arguments.request else json.load(sys.stdin))
             result = transact(arguments.task, request)
+            if arguments.compact:
+                result = compact_display(result)
         print(json.dumps(result, ensure_ascii=False))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         print(json.dumps({"error": str(exc), "committed": False}, ensure_ascii=False), file=sys.stderr)

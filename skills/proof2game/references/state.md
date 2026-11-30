@@ -47,6 +47,10 @@ loop boundaries, and the round counter only after its updater. Each re-queued Re
 contains its one gate and exact binding. Use [workers.md](workers.md) to prepare a scoped packet.
 Keep all ledgers, sibling role output, paper URLs, and blocked evidence outside blind gates.
 
+## Optional compact CLI response
+
+For scheduling only, `scripts/state.py --compact` (status or transaction) and `scripts/review_dispatch.py --receipt ... --session ... --compact` return the current revision, phase, round ID, snapshot digest/cone, safe/universe IDs, selected release, exact actions and flags without repeating full historical ledger data. The full response is still the default. Read the real full ledger/status for evidence, detailed histories, role packets, and recovery. Compact mode does not change transaction validation, receipt binding, revision locking, or persisted ledger contents.
+
 ## Action receipts
 
 Every action-specific operation includes the action's `token` and `snapshot_digest`.

@@ -1,5 +1,8 @@
 """Deterministic ledger regressions. All worker returns here are synthetic fixtures."""
 import hashlib
+import json
+import subprocess
+import sys
 from pathlib import Path
 import shutil
 import tempfile
@@ -44,6 +47,38 @@ class Ledger(unittest.TestCase):
     def change(self, op, **fields):
         self.data = state.transact(self.task, {"op": op, "expected_revision": self.data["state"]["revision"], **fields})
         return self.data["state"]
+
+    def test_compact_cli_projects_response_and_preserves_full_ledger(self):
+        self.init()
+        self.change("advance")
+        reviewer = self.action(role="reviewer")
+        # Binding is a ledger-only operation; it must not copy the entire history.
+        with patch.object(state.copy, "deepcopy", side_effect=AssertionError("unneeded full ledger copy")):
+            reviewer = self.bind(reviewer)
+        full = state.transact(self.task, {"op": "status"})
+        cmd = [sys.executable, str(Path(state.__file__)), "--task", str(self.task), "--status"]
+        normal = json.loads(subprocess.check_output(cmd, text=True))
+        compact = json.loads(subprocess.check_output([*cmd, "--compact"], text=True))
+        self.assertEqual(normal, full)
+        self.assertEqual(compact, state.compact_display(full))
+        self.assertNotIn("history", compact["state"])
+        self.assertEqual(compact["actions"], full["actions"])
+        self.assertEqual(compact["state"]["snapshot"]["snapshot_digest"], full["state"]["snapshot"]["snapshot_digest"])
+        dispatch = review_dispatch.prepare(self.task, reviewer["token"])
+        packet = state.read_json(Path(dispatch["path"]))
+        receipt = {key: packet[key] for key in ("component", "gate", "token", "snapshot_digest")}
+        receipt.update(packet_sha256=dispatch["sha256"], verdict="pass", evidence="Synthetic check")
+        rc = [sys.executable, str(Path(review_dispatch.__file__)), "--task", str(self.task), "--token", reviewer["token"],
+              "--session", reviewer["identity"]["session"], "--receipt", "-", "--compact"]
+        rejected = subprocess.run(rc, input=json.dumps({**receipt, "packet_sha256": "wrong"}), text=True, capture_output=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertEqual(state.transact(self.task, {"op": "status"}), full)
+        recorded = json.loads(subprocess.check_output(rc, input=json.dumps(receipt), text=True))
+        durable = state.transact(self.task, {"op": "status"})
+        self.assertEqual(recorded, state.compact_display({**durable, "stale": None}))
+        self.assertEqual(durable["state"]["revision"], full["state"]["revision"] + 1)
+        self.assertEqual(durable["state"]["history"][-1]["result"]["evidence"], "Synthetic check")
+        self.assertEqual(durable["state"]["history"][:-1], full["state"]["history"])
 
     def actions(self, **query):
         return [action for action in self.data["actions"] if all(action.get(key) == value for key, value in query.items())]
