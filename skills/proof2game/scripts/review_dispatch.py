@@ -118,7 +118,10 @@ if hashlib.sha256(data).hexdigest() != sys.argv[2]:
 packet = json.loads(data)
 """
 
-READ_CHUNK = VERIFY_PACKET + r"""
+READ_CHUNK = r"""import sys
+if len(sys.argv) != 4:
+    raise SystemExit('usage: read_packet.py PACKET SHA256 OFFSET (keep the exact packet SHA256; change only OFFSET)')
+""" + VERIFY_PACKET + r"""
 def fields(value, names=()):
     if isinstance(value, dict) and value:
         for key, child in value.items():
@@ -140,7 +143,10 @@ print(f'packet characters [{start},{end}) of {len(text)}')
 print(text[start:end], end='')
 """
 
-FORMAT_RECEIPT = VERIFY_PACKET + r"""
+FORMAT_RECEIPT = r"""import sys
+if len(sys.argv) != 3:
+    raise SystemExit('usage: save_receipt.py PACKET SHA256 (verdict JSON on stdin)')
+""" + VERIFY_PACKET + r"""
 import os, tempfile, fcntl
 binding = {key: packet[key] for key in ('token', 'snapshot_digest', 'component', 'gate')}
 binding['packet_sha256'] = sys.argv[2]
@@ -368,7 +374,7 @@ def worker_prompt(packet, path, packet_sha256):
     format_receipt = shlex.join(["python3", str(path.with_name("save_receipt.py")), str(path), packet_sha256])
     lines.extend([
         "Run the next command literally to read the decoded packet fields; use the supplied detached helper, not reconstructed code. Repeat with the last argument set to each "
-        "returned chunk's end until complete. "
+        "returned chunk's end until complete; keep the packet path and exact SHA-256 argument unchanged. "
         "If packet verification fails or required packet input is missing from delivery, tell the coordinator separately "
         "and withhold a verdict.",
         command,
@@ -381,7 +387,8 @@ def worker_prompt(packet, path, packet_sha256):
         "host session before accepting the saved receipt into the ledger.",
         format_receipt,
     ])
-    return "\n".join(lines)
+    # Keep the final exact binder command separate from subsequent terminal output.
+    return "\n".join(lines) + "\n"
 
 
 def packet_bytes(packet):

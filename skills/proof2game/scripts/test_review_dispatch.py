@@ -504,6 +504,13 @@ See \cite{fixture}, Proposition 1.
             result = subprocess.run([*command, str(start)], check=True, capture_output=True, text=True)
             header = f"packet characters [{start},{end}) of {len(expected)}\n"
             self.assertEqual(result.stdout, header + expected[start:end])
+        # Omitting the digest while advancing the offset is an argument error,
+        # not a hash-integrity failure. Still produce no decoded packet content.
+        missing_digest = subprocess.run([*command[:-1], "12000"], capture_output=True, text=True)
+        self.assertNotEqual(missing_digest.returncode, 0)
+        self.assertIn("PACKET SHA256 OFFSET", missing_digest.stderr)
+        self.assertIn("change only OFFSET", missing_digest.stderr)
+        self.assertFalse(missing_digest.stdout)
         path.write_text(data + " ", encoding="utf-8")
         rejected = subprocess.run([*command, "0"], capture_output=True, text=True)
         self.assertNotEqual(rejected.returncode, 0)
@@ -514,7 +521,11 @@ See \cite{fixture}, Proposition 1.
         packet = review_dispatch.build_packet(self.main, action, cutoff=CUTOFF)
         with patch.object(review_dispatch.tempfile, "gettempdir", return_value=str(self.scratch)):
             dispatched = review_dispatch.detach(self.main, packet)
-        command = shlex.split(dispatched["message"].splitlines()[-1])
+        self.assertTrue(dispatched["message"].endswith("\n"))
+        # The assignment is often read with another shell command such as pwd.
+        # That output cannot concatenate onto the packet hash.
+        rendered = dispatched["message"] + str(self.scratch) + "\n"
+        command = shlex.split(rendered.splitlines()[-2])
         path = Path(dispatched["path"])
         self.assertEqual(command, ["python3", str(path.with_name("save_receipt.py")), str(path), dispatched["sha256"]])
         command = [sys.executable, *command[1:]]
@@ -529,6 +540,10 @@ See \cite{fixture}, Proposition 1.
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(result.stdout)
+        missing_digest = subprocess.run(command[:-1], input=json.dumps(verdict), capture_output=True, text=True)
+        self.assertNotEqual(missing_digest.returncode, 0)
+        self.assertIn("PACKET SHA256", missing_digest.stderr)
+        self.assertFalse(missing_digest.stdout)
         path = Path(dispatched["path"])
         path.chmod(0o600)
         path.write_bytes(path.read_bytes() + b" ")
