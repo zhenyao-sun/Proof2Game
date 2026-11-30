@@ -504,6 +504,11 @@ See \cite{fixture}, Proposition 1.
             result = subprocess.run([*command, str(start)], check=True, capture_output=True, text=True)
             header = f"packet characters [{start},{end}) of {len(expected)}\n"
             self.assertEqual(result.stdout, header + expected[start:end])
+            if end < len(expected):
+                next_command = shlex.split(result.stderr.splitlines()[-1])
+                self.assertEqual(next_command, ["python3", str(path.with_name("read_packet.py")), str(path), digest, str(end)])
+            else:
+                self.assertEqual(result.stderr, "")
         # Omitting the digest while advancing the offset is an argument error,
         # not a hash-integrity failure. Still produce no decoded packet content.
         missing_digest = subprocess.run([*command[:-1], "12000"], capture_output=True, text=True)
@@ -515,6 +520,8 @@ See \cite{fixture}, Proposition 1.
         rejected = subprocess.run([*command, "0"], capture_output=True, text=True)
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("review packet SHA-256 mismatch", rejected.stderr)
+        self.assertFalse(rejected.stdout)
+        self.assertNotIn("After reading this chunk", rejected.stderr)
 
     def test_prompt_formats_a_receipt_from_the_verified_detached_packet(self):
         action = self.action("main", "sources")
@@ -551,6 +558,32 @@ See \cite{fixture}, Proposition 1.
                                 capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("review packet SHA-256 mismatch", result.stderr)
+
+    def test_detached_reader_printed_commands_traverse_all_chunks(self):
+        packet = review_dispatch.build_packet(self.main, self.action("main", "expression"), cutoff=CUTOFF)
+        packet["current_text"] += "\n" + "α" * 8200
+        scratch = self.scratch / "scratch with spaces"
+        scratch.mkdir()
+        with patch.object(review_dispatch.tempfile, "gettempdir", return_value=str(scratch)):
+            dispatched = review_dispatch.detach(self.main, packet)
+        path = Path(dispatched["path"])
+        command = shlex.split(next(line for line in dispatched["message"].splitlines() if line.startswith("python3 ")))
+        offset = 0
+        chunks = []
+        while True:
+            self.assertEqual(command, ["python3", str(path.with_name("read_packet.py")), str(path), dispatched["sha256"], str(offset)])
+            result = subprocess.run(command, check=True, capture_output=True, text=True)
+            header, body = result.stdout.split("\n", 1)
+            self.assertTrue(header.startswith(f"packet characters [{offset},"))
+            chunks.append(body)
+            if not result.stderr:
+                self.assertTrue(header.endswith(f") of {sum(map(len, chunks))}"))
+                break
+            command = shlex.split(result.stderr.splitlines()[-1])
+            offset += len(body)
+            self.assertLess(len(chunks), 20)
+        self.assertGreaterEqual(len(chunks), 3)
+        self.assertIn("α" * 8200, "".join(chunks))
 
 
 if __name__ == "__main__":

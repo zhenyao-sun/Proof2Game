@@ -122,6 +122,7 @@ READ_CHUNK = r"""import sys
 if len(sys.argv) != 4:
     raise SystemExit('usage: read_packet.py PACKET SHA256 OFFSET (keep the exact packet SHA256; change only OFFSET)')
 """ + VERIFY_PACKET + r"""
+import shlex
 def fields(value, names=()):
     if isinstance(value, dict) and value:
         for key, child in value.items():
@@ -139,6 +140,10 @@ text = '\n\n'.join(fields(packet))
 if not 0 <= start < len(text):
     raise SystemExit('invalid review packet offset')
 end = min(start + 4000, len(text))
+if end < len(text):
+    command = shlex.join(['python3', str(pathlib.Path(sys.argv[1]).with_name('read_packet.py')), sys.argv[1], sys.argv[2], str(end)])
+    print('After reading this chunk, run the next command literally:', file=sys.stderr)
+    print(command, file=sys.stderr)
 print(f'packet characters [{start},{end}) of {len(text)}')
 print(text[start:end], end='')
 """
@@ -373,8 +378,8 @@ def worker_prompt(packet, path, packet_sha256):
     command = shlex.join(["python3", str(path.with_name("read_packet.py")), str(path), packet_sha256, "0"])
     format_receipt = shlex.join(["python3", str(path.with_name("save_receipt.py")), str(path), packet_sha256])
     lines.extend([
-        "Run the next command literally to read the decoded packet fields; use the supplied detached helper, not reconstructed code. Repeat with the last argument set to each "
-        "returned chunk's end until complete; keep the packet path and exact SHA-256 argument unchanged. "
+        "Run the next command literally to read the decoded packet fields; use the supplied detached helper, not reconstructed code. After reading each partial chunk, "
+        "run the full next command printed by the helper on stderr until the packet is complete. Do not manually retype or change the packet path or SHA-256 argument. "
         "If packet verification fails or required packet input is missing from delivery, tell the coordinator separately "
         "and withhold a verdict.",
         command,
