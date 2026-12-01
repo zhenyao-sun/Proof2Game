@@ -104,6 +104,49 @@ class Ledger(unittest.TestCase):
         self.assertEqual(self.data["state"]["round"], before["round"])
         self.assertEqual(self.data["state"]["actions"], before["actions"])
 
+    def test_batch_preparation_and_binding_match_individual_review_assignments(self):
+        self.init()
+        self.change("advance")
+        actions = self.actions(role="reviewer")[:2]
+        tokens = [action["token"] for action in actions]
+        self.assertEqual(len(tokens), 2)
+        before = state.transact(self.task, {"op": "status"})
+        command = [sys.executable, str(Path(review_dispatch.__file__)), "--task", str(self.task),
+                   "--batch-tokens", "-"]
+        prepared = json.loads(subprocess.check_output(command, input=json.dumps(tokens), text=True))
+        self.assertEqual([row["token"] for row in prepared], tokens)
+        for token, row in zip(tokens, prepared):
+            individual = review_dispatch.prepare(self.task, token)
+            self.assertEqual(row["sha256"], individual["sha256"])
+            self.assertEqual(Path(row["path"]).read_bytes(), Path(individual["path"]).read_bytes())
+        with self.assertRaisesRegex(ValueError, "distinct"):
+            review_dispatch.prepare_batch(self.task, [tokens[0], tokens[0]])
+        with patch.object(review_dispatch, "detach") as detach:
+            with self.assertRaisesRegex(ValueError, "no current assignment"):
+                review_dispatch.prepare_batch(self.task, [tokens[0], "unrecognized"])
+            detach.assert_not_called()
+        self.assertEqual(state.transact(self.task, {"op": "status"}), before)
+
+        first, second = [{**{key: row[key] for key in ("token", "snapshot_digest", "model", "effort")},
+                          "session": f"fixture-batch-reviewer-{index}", "evidence": "synthetic host identity"}
+                         for index, row in enumerate(prepared)]
+        for invalid, reason in ((first, "already bound"),
+                                ({**second, "session": first["session"]}, "fresh independent"),
+                                ({**second, "snapshot_digest": "stale"}, "stale or missing")):
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.change("review-bindings", bindings=[first, invalid])
+                self.assertEqual(state.transact(self.task, {"op": "status"}), before)
+
+        self.change("review-bindings", bindings=[first, second])
+        self.assertEqual(self.data["state"]["revision"], before["state"]["revision"] + 1)
+        self.assertEqual(self.data["state"]["history"], before["state"]["history"])
+        for row in (first, second):
+            action = self.action(token=row["token"])
+            self.assertEqual(action["identity"]["session"], row["session"])
+            review = self.data["state"]["round"]["reviews"][action["component"]]
+            self.assertEqual(review["identity"], action["identity"])
+
     def test_batch_review_receipts_write_once_and_reject_partial_progress(self):
         self.init()
         self.change("advance")

@@ -713,9 +713,9 @@ GATES = {
 }
 
 
-def review_payload(main, cid, gate):
+def review_payload(main, cid, gate, *, parsed=None):
     """Supply only the manuscript context needed by this independent review gate."""
-    snap, full = parse(main)
+    snap, full = parse(main) if parsed is None else parsed
     byid = {component['id']: component for component in full['components']}
     component = byid.get(cid)
     if not component or gate not in GATES[component['type']]:

@@ -263,10 +263,10 @@ def require(condition, explanation):
         raise ValueError(explanation)
 
 
-def build_packet(main, action, *, cutoff=None, theorem_sources=()):
+def build_packet(main, action, *, cutoff=None, theorem_sources=(), parsed=None):
     require(action["role"] == "reviewer" and not action.get("waiting"), "review action must be available")
     require(isinstance(action["token"], str) and action["token"], "current review token required")
-    packet = manuscript.review_payload(main, action["component"], action["gate"])
+    packet = manuscript.review_payload(main, action["component"], action["gate"], parsed=parsed)
     require(action["snapshot_digest"] == packet["snapshot_digest"], "review snapshot differs from live script")
     require(action["source_blind"] is packet["source_blind"], "gate has the wrong source boundary")
     packet["token"] = action["token"]
@@ -433,8 +433,9 @@ def detach(main, packet):
     return {"path": str(path), "sha256": packet_sha256, "message": worker_prompt(packet, path, packet_sha256)}
 
 
-def review_packet(task, token, status):
+def review_packet(task, token, status, *, parsed=None):
     require(not status["stale"], "live script and ledger differ")
+    require(not status["pending_write"], "candidate write interrupted; run recover")
     action = next((item for item in status["actions"] if item["token"] == token), None)
     require(action is not None, "no current assignment matches this review token")
     cutoff = status["state"]["target"].get("cutoff")
@@ -444,7 +445,7 @@ def review_packet(task, token, status):
                    "cited_locations_physical_pages")
         theorem_sources = [{key: row[key] for key in allowed}
                            for row in state.source_citations(task, status["state"], action["theorem_sources"])]
-    packet = build_packet(task / "main.tex", action, cutoff=cutoff, theorem_sources=theorem_sources)
+    packet = build_packet(task / "main.tex", action, cutoff=cutoff, theorem_sources=theorem_sources, parsed=parsed)
     return action, packet
 
 
@@ -454,9 +455,7 @@ def current_review(task, token):
     return status["state"]["revision"], action, packet
 
 
-def prepare(task, token):
-    task = intake.resolve_task_path(task)
-    revision, action, packet = current_review(task, token)
+def prepare_action(task, revision, action, packet):
     result = detach(task / "main.tex", packet)
     result.update(
         revision=revision,
@@ -471,9 +470,25 @@ def prepare(task, token):
     return result
 
 
-def receipt_request(task, status, token, session, receipt):
+def prepare(task, token):
+    task = intake.resolve_task_path(task)
+    return prepare_action(task, *current_review(task, token))
+
+
+def prepare_batch(task, tokens):
+    require(isinstance(tokens, list) and tokens and all(isinstance(token, str) and token for token in tokens),
+            "provide a nonempty list of Reviewer tokens")
+    require(len(tokens) == len(set(tokens)), "Reviewer tokens must be distinct")
+    task = intake.resolve_task_path(task)
+    status = state.transact(task, {"op": "status"})
+    parsed = manuscript.parse(task / "main.tex")
+    actions = [review_packet(task, token, status, parsed=parsed) for token in tokens]
+    return [prepare_action(task, status["state"]["revision"], action, packet) for action, packet in actions]
+
+
+def receipt_request(task, status, token, session, receipt, *, parsed=None):
     require(isinstance(receipt, dict), "expected one Reviewer receipt object")
-    action, packet = review_packet(task, token, status)
+    action, packet = review_packet(task, token, status, parsed=parsed)
     require(action["identity"] and session == action["identity"]["session"],
             "receipt must come from the bound Reviewer session")
     binding = {key: packet[key] for key in ("token", "snapshot_digest", "component", "gate")}
@@ -497,12 +512,13 @@ def accept_receipts(task, receipts):
     require(isinstance(receipts, list) and receipts, "provide a nonempty list of Reviewer receipts")
     task = intake.resolve_task_path(task)
     status = state.transact(task, {"op": "status"})
+    parsed = manuscript.parse(task / "main.tex")
     results = []
     for row in receipts:
         require(isinstance(row, dict), "each batch entry needs the exact receipt and its observed host session")
         receipt = row.get("receipt")
         require(isinstance(receipt, dict), "expected one Reviewer receipt object")
-        results.append(receipt_request(task, status, receipt.get("token"), row.get("session"), receipt))
+        results.append(receipt_request(task, status, receipt.get("token"), row.get("session"), receipt, parsed=parsed))
     return state.transact(task, {"op": "review-results", "results": results,
                                 "expected_revision": status["state"]["revision"]})
 
@@ -512,6 +528,7 @@ def main():
     parser.add_argument("--task", required=True, type=Path)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--token")
+    mode.add_argument("--batch-tokens", help="Prepare distinct current tokens from a JSON array in a file or - for stdin.")
     mode.add_argument("--batch-receipts", help="Atomically record a JSON array of session/receipt objects from a file or - for stdin.")
     parser.add_argument("--receipt", help="Record the supplied receipt file, or - for stdin.")
     parser.add_argument("--session", help="Host session observed returning the receipt.")
@@ -519,8 +536,8 @@ def main():
     arguments = parser.parse_args()
     if bool(arguments.receipt) != bool(arguments.session):
         parser.error("--receipt and --session must be used together")
-    if arguments.batch_receipts and arguments.receipt:
-        parser.error("--batch-receipts includes its own receipts and sessions")
+    if arguments.receipt and not arguments.token:
+        parser.error("--receipt needs a single --token")
     if arguments.compact and not (arguments.receipt or arguments.batch_receipts):
         parser.error("--compact is for receipt recording only")
     try:
@@ -528,6 +545,10 @@ def main():
             records = (json.load(sys.stdin) if arguments.batch_receipts == "-"
                        else json.loads(Path(arguments.batch_receipts).read_text(encoding="utf-8")))
             result = accept_receipts(arguments.task, records)
+        elif arguments.batch_tokens:
+            tokens = (json.load(sys.stdin) if arguments.batch_tokens == "-"
+                      else json.loads(Path(arguments.batch_tokens).read_text(encoding="utf-8")))
+            result = prepare_batch(arguments.task, tokens)
         elif arguments.receipt:
             receipt = (json.load(sys.stdin) if arguments.receipt == "-"
                        else json.loads(Path(arguments.receipt).read_text(encoding="utf-8")))

@@ -1685,6 +1685,14 @@ def operation(task, state, request):
     elif op == "bind":
         require(state["phase"] != "paused", "the task is paused")
         bind(state, request)
+    elif op == "review-bindings":
+        require(state["phase"] != "paused", "the task is paused")
+        bindings = request.get("bindings")
+        require(isinstance(bindings, list) and bindings, "provide a nonempty list of Reviewer bindings")
+        for binding in bindings:
+            require(isinstance(binding, dict), "each Reviewer binding must be an object")
+            require(get_action(state, binding)["role"] == "reviewer", "only Reviewer actions may be batch bound")
+            bind(state, binding)
     elif op == "result":
         require(state["phase"] != "paused", "the task is paused")
         result(task, state, request)

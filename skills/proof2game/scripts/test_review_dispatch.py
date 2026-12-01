@@ -465,7 +465,11 @@ See \cite{fixture}, Proposition 1.
 
     def test_current_assignment_and_exact_detached_transport(self):
         action = self.action("main", "expression")
-        status = {"stale": False, "actions": [action], "state": {"target": {"cutoff": CUTOFF}, "revision": 8}}
+        status = {"stale": False, "pending_write": False, "actions": [action],
+                  "state": {"target": {"cutoff": CUTOFF}, "revision": 8}}
+        with patch.object(review_dispatch.state, "transact", return_value={**status, "pending_write": True}):
+            with self.assertRaisesRegex(ValueError, "candidate write interrupted"):
+                review_dispatch.prepare(self.task, action["token"])
         with patch.object(review_dispatch.state, "transact", return_value=status), \
              patch.object(review_dispatch.tempfile, "gettempdir", return_value=str(self.scratch)):
             result = review_dispatch.prepare(self.task, action["token"])
