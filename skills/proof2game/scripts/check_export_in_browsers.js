@@ -19,7 +19,7 @@ async function check(browserType, device) {
   const pageErrors = [], unexpected = [], failedRequests = [];
   const requests = {verification:0, guide:0, chat:0, preflight:0};
   let rejectPrediction=false, holdChat=null;
-  const wideFormula=String.raw`\[s=`+Array.from({length:65},(_,i)=>'x_{'+i+'}').join('+')+String.raw`\]`;
+  const wideFormula=String.raw`\[s=`+Array.from({length:65},(_,i)=>'x_{'+i+'}^2').join('+')+String.raw`\ge0\]`;
 
   try {
     const context = await browser.newContext({...device, locale:'en-US', reducedMotion:'reduce', serviceWorkers:'block'});
@@ -75,7 +75,9 @@ async function check(browserType, device) {
           else {
             requests.guide++;
             Object.assign(reply, {phase:context.action==='predict'?'goal_confirmation':'step',
-              message:'Board '+requests.guide+' · '+(context.player_message||'A synthetic guided explanation.')+' '+String.raw`\(x^2\)`+(context.level.id==='main'?' '+String.raw`\ref{ms:main}`:'')+(context.action==='start'?'\n\n'+wideFormula:''),
+              board:(context.action==='start'?wideFormula:String.raw`\[(x-`+requests.guide+String.raw`)^2\ge0\]`)+(context.level.id==='main'?' '+String.raw`\ref{ms:main}`:''),
+              message:context.action==='start'?'Welcome. Every real square in this sum is nonnegative.':
+                context.action==='predict'?'Changing the real input cannot make its square negative.':'The same sign rule applies to this term.',
               step_goal:context.action==='predict'?'I have understood this level.':'I understand the convention '+requests.guide+'.',
               predicted_question:'Why does this hold in board '+requests.guide+'?'});
           }
@@ -136,9 +138,11 @@ async function check(browserType, device) {
     await expect(keys).toBeHidden();
     await expect(guide).toHaveAttribute('data-panel','guide');
     stage = 'Read the first Guide passage';
-    const board=guide.locator('.blackboard'),choices=guide.locator('#board-choices');
+    const board=guide.locator('.blackboard'),speech=guide.locator('#guide-narration'),choices=guide.locator('#board-choices');
     const toggle=guide.locator('#replies-toggle'),input=guide.locator('#chat-input');
-    await expect(board).toContainText('A synthetic guided explanation.');
+    await expect(speech).toBeVisible();
+    await expect(speech).toContainText('Every real square');
+    await expect(board).not.toContainText('Welcome');
     await expect(board.locator('.katex').first()).toBeVisible();
     const display=board.locator('.rendered-equation').first();
     await expect.poll(()=>display.evaluate(node=>node.parentElement.dataset.fadeRight)).toBe('true');
@@ -146,8 +150,15 @@ async function check(browserType, device) {
     await expect.poll(()=>display.evaluate(node=>[node.parentElement.dataset.fadeLeft,node.parentElement.dataset.fadeRight])).toEqual(['true','false']);
     await expect(choices).toBeHidden();
     await expect(guide.locator('#chat-form')).toBeHidden();
-    const firstBoard=await board.textContent();
+    const firstBoard=await board.textContent(),firstSpeech=await speech.textContent();
+    const geometry=await page.evaluate(()=>{
+      const board=document.querySelector('#messages'),voice=document.querySelector('#guide-narration');
+      return [board.offsetTop+board.offsetHeight,voice.offsetTop];
+    });
+    assert(geometry[1]>=geometry[0]-1,'speech is below the mathematical board');
     await toggle.tap();
+    await expect(speech).toBeHidden();
+    await expect(board).toHaveText(firstBoard);
     const firstConfirm=await guide.locator('#board-confirm').innerText();
     const firstPrediction=await guide.locator('#board-predict').innerText();
     await expect(guide.locator('#board-confirm')).toBeInViewport({ratio:.995});
@@ -175,17 +186,20 @@ async function check(browserType, device) {
     await expect(input).toHaveValue('为什么');
     await input.fill('Please explain this convention.');
     await guide.locator('#send-message').tap();
-    await expect(board).toContainText('Please explain this convention.');
+    await expect(speech).toBeVisible();
+    await expect(speech).toHaveText('The same sign rule applies to this term.');
     await expect(choices).toBeHidden();
-    const secondBoard=await board.textContent();
+    const secondBoard=await board.textContent(),secondSpeech=await speech.textContent();
     await guide.locator('#round-back').tap();
     await expect(board).toHaveText(firstBoard);
-    await toggle.tap();
+    await expect(speech).toBeVisible();await expect(speech).toHaveText(firstSpeech);
+    await toggle.tap();await expect(speech).toBeHidden();
     await expect(guide.locator('#board-confirm')).toHaveText(firstConfirm);
     await expect(guide.locator('#board-predict')).toHaveText(firstPrediction);
     await input.fill('Please explain this convention.');
     await guide.locator('#send-message').tap();
     await expect(board).toHaveText(secondBoard);
+    await expect(speech).toBeVisible();await expect(speech).toHaveText(secondSpeech);
     await expect(choices).toBeHidden();
     await toggle.tap();
     await expect(input).toHaveValue('');
@@ -238,8 +252,9 @@ async function check(browserType, device) {
     await page.locator('#next-level').tap();
     const second=page.locator('.level-node').nth(1);
     await second.tap();
-    await expect(board).toContainText('synthetic guided explanation');
-    const citedBoard=await board.textContent();
+    await expect(speech).toBeVisible();
+    await expect(speech).toContainText('Every real square');
+    const citedBoard=await board.textContent(),citedSpeech=await speech.textContent();
     await toggle.tap();await guide.locator('#board-confirm').tap();
     await expect(guide.locator('#round-back')).toBeEnabled();
     await guide.locator('#round-back').tap();
@@ -251,6 +266,7 @@ async function check(browserType, device) {
     await guide.locator('#mobile-back').tap();
     await expect(guide).toHaveAttribute('data-panel','guide');
     await expect(board).toHaveText(citedBoard);
+    await expect(speech).toBeVisible();await expect(speech).toHaveText(citedSpeech);
     await guide.locator('#close-level-small').tap();
     await page.locator('#map-scroll').focus();
     for(let i=0;i<6;i++)await page.keyboard.press('-');
@@ -265,7 +281,8 @@ async function check(browserType, device) {
     await expect(board).toHaveText(firstBoard);
     rejectPrediction=false;
     await guide.locator('#board-predict').tap();
-    await expect(board).toContainText(firstPrediction);
+    await expect(speech).toBeVisible();
+    await expect(speech).toHaveText('Changing the real input cannot make its square negative.');
     await expect(progress).toHaveText(/^0\s*\//);
     await expect(choices).toBeHidden();
     await toggle.tap();
@@ -282,7 +299,8 @@ async function check(browserType, device) {
     await expect(progress).toHaveText(/^1\s*\//);
     await guide.locator('#restart-level').tap();
     await page.locator('#confirm-restart').tap();
-    await expect(board).toContainText('synthetic guided explanation');
+    await expect(speech).toBeVisible();
+    await expect(speech).toContainText('Every real square');
     await expect(progress).toHaveText(/^0\s*\//);
     await expect(page.locator('.level-node')).toHaveCount(1);
     assert.equal(requests.verification, 1);

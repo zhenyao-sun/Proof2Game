@@ -860,8 +860,9 @@
     const messages=$('messages'),position=rounds.indexOf(view.index);
     if(message){
       const board=element('article','blackboard math-content');
-      renderRich(board,message.content,{macroLevelId:level.id});
+      renderRich(board,message.board,{macroLevelId:level.id});
       messages.append(board);
+      renderRich($('guide-narration'),message.content,{macroLevelId:level.id});
       renderRich($('board-confirm'),message.step_goal,{macroLevelId:level.id});
       renderRich($('board-predict'),message.predicted_question,{macroLevelId:level.id});
     }
@@ -871,6 +872,7 @@
     $('replies-toggle').textContent=t(view.expanded?'hideResponses':'respond');
     $('replies-toggle').setAttribute('aria-expanded',String(view.expanded));
     $('level-dialog').dataset.expanded=String(view.expanded);
+    $('guide-narration').hidden=view.expanded||!message;
     $('board-choices').hidden=!view.expanded||!message;
     $('board-confirm').disabled=busy||saveBusy;
     $('board-predict').disabled=busy||saveBusy;
@@ -1478,7 +1480,7 @@
     const query=new URL(link.href,window.location.href).searchParams;
     if(!levelStatus().available.has(query.get('level')))return;
     const source = {
-      panel:(link.closest('#messages')||boardGame&&link.closest('#board-choices')) ? chatMode() : 'content',
+      panel:(link.closest('#messages')||boardGame&&(link.closest('#board-choices')||link.closest('#guide-narration'))) ? chatMode() : 'content',
       ...(boardGame&&panelName()==='guide'?{board:{...activeBoard().view}}:{}),
       reading:document.querySelector('.component-scroll').scrollTop,
       messages:$('messages').scrollTop

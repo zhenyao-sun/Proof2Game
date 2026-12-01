@@ -64,8 +64,10 @@ async function main() {
     await page.locator('.level-node').first().click();
     await page.locator('.blackboard').waitFor();
     const board = page.locator('.blackboard');
-    if (!(await board.textContent()).trim()) throw new Error();
+    const opening=await board.textContent(),speech=page.locator('#guide-narration');
+    if (!opening.trim() || !(await speech.innerText()).trim()) throw new Error();
     await page.locator('#replies-toggle').click();
+    if(await speech.isVisible()||await board.textContent()!==opening)throw new Error();
     for(const id of ['board-confirm','board-predict']) if (!(await page.locator('#'+id).innerText()).trim()) throw new Error();
     stage = 'receive text Chat response';
     await page.locator('#mobile-chat').click();
@@ -83,7 +85,7 @@ async function main() {
     const result=restored || await page.evaluate(async()=>({verified:window.proof2gameBrowser.connection().authenticated,
       save:await window.proof2gameBrowser.request('/api/save/export')}));
     const lesson=result.save.progress.levels[game.levels[0].id];
-    if (!result.verified || !lesson?.messages.some(m=>m.role==='assistant') ||
+    if (!result.verified || !lesson?.messages.some(m=>m.role==='assistant'&&m.board?.trim()&&m.content?.trim()) ||
         !lesson.chat?.messages.some(m=>m.role==='assistant') || JSON.stringify(result.save).includes(key) ||
         credentialLeak || !checks.verification || !checks.guide || !checks.chat || !statuses.includes(200)) throw new Error();
     console.log(JSON.stringify({browser:'WebKit',version:browser.version(),origin:'loopback',provider:'api.deepseek.com',

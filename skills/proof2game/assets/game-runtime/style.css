@@ -429,6 +429,10 @@ body.board-game { margin:0; overflow:hidden; }
 .board-game .blackboard .prose-run { font:inherit; margin:0 0 .55em; }
 .board-game .blackboard .internal-reference, .board-game .blackboard a { color:#f8d995; }
 .board-game .blackboard .equation-frame, .board-game .blackboard .equation-scroll { background-color:transparent; color:inherit; }
+.board-game .guide-narration { flex:none; max-height:32%; overflow:auto; padding:8px max(20px,6%) 4px;
+  color:#2e4437; background:#f3f4eb; font:400 clamp(15px,3.2vmin,20px)/1.45 var(--sans); }
+.board-game .guide-narration .prose-run { margin:0 auto; max-width:82ch; font:inherit; }
+.board-game .level-dialog:not([data-panel="guide"]) .guide-narration { display:none; }
 .board-game .board-nav { display:flex; align-items:center; justify-content:center; gap:8px; flex:none; padding:4px; }
 .board-game .board-nav button { min-width:44px; min-height:36px; padding:4px 12px; }
 .board-game .board-choices { display:flex; gap:8px; padding:0 max(12px,4%) 3px; flex:none; max-height:28%; overflow:auto; }

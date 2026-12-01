@@ -10,7 +10,7 @@ class MemoryStorage{
 const game=()=>({schema:1,id:'synthetic',snapshot_digest:'synthetic',model:'deepseek-flash',reasoning_effort:'medium',project_type:'unpublished',references:[],snapshot_files:{'snapshot/main.tex':'fixture'},manuscript:{files:['snapshot/main.tex']},levels:[{id:'result',type:'statement',paired:'proof',parent:null,text:'A synthetic statement',source_file:'snapshot/main.tex'},{id:'proof',type:'proof',paired:'result',parent:'result',text:'Synthetic proof',source_file:'snapshot/main.tex'}],chinese:{files:['translation/zh/main.tex'],levels:{result:{title:'结论',text:'合成结论'},proof:{title:'证明',text:'合成证明'}}}});
 function fixtureGame(){const value=game();value.snapshot_files['translation/zh/main.tex']='fixture';return value;}
 const none={kind:'none',scope:'partial',description:'',quote:'',level_id:null};
-const answer=(extra={})=>({message:'A short explanation.',step_goal:'I understand this passage',predicted_question:'Which assumption matters here?',phase:'step',understanding:none,...extra});
+const answer=(extra={})=>({board:String.raw`\(x^2\geq0\)`,message:'A short explanation.',step_goal:'I understand this passage',predicted_question:'Which assumption matters here?',phase:'step',understanding:none,...extra});
 function tutorReply(fields) {
   return Response.json({choices:[{finish_reason:'stop', message:{content:JSON.stringify(answer(fields))}}]});
 }
@@ -27,6 +27,7 @@ async function setup(options={}){
    calls.push({url,options:init});
    const result=answer();
    if (promptText(JSON.parse(init.body)).startsWith('Respond to')) {
+     delete result.board;
      delete result.phase;
      delete result.step_goal;
      delete result.predicted_question;
@@ -666,4 +667,79 @@ test('an opening and a confirmed next step each reuse the matching background re
   await f.act('prefetch');
   await f.act('understand',{round_index:0});
   assert.equal(f.calls.length,2);
+});
+
+test('Guide rewrites a crowded draft once, saves the mathematical board and speech, and keeps player evidence separate',async()=>{
+  const calls=[];
+  const crowded={
+    board:'Welcome! We will study strict and non-strict gaps, trichotomy and multiplication.',
+    message:'First we will define both gaps. Second we will cover trichotomy. Third we will prove sign reversal. Fourth we will multiply inequalities.',
+  };
+  const writing={board:'\\(a,b\\in\\mathbb R,\\ d=b-a\\)',message:'Welcome. The difference measures how far the second number lies above the first.',
+    step_goal:'I can identify the difference.',predicted_question:'What if the difference is zero?'};
+  const fixture=await setup({fetcher:async(_url,init)=>{
+    const body=JSON.parse(init.body);calls.push(body);
+    return calls.length===1?tutorReply(crowded):finalResponse(JSON.stringify(writing));
+  }});
+  const result=await fixture.act('start'),turn=result.progress.levels.result.messages[0];
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].tools,undefined);
+  assert.match(calls[1].messages.at(-1).content,/one or two short spoken sentences/i);
+  assert.deepEqual([turn.board,turn.content,turn.step_goal,turn.predicted_question],
+    [writing.board,writing.message,writing.step_goal,writing.predicted_question]);
+  assert.equal(turn.phase,'step');
+  assert.equal(result.progress.levels.result.understanding,undefined);
+  const portable=await fixture.engine.request('/api/save/export');
+  assert(!JSON.stringify(portable).includes(crowded.message));
+  const fresh=await setup();
+  await fresh.act('language',{language:'中文'});
+  const restored=await fresh.act('save_import',{save:portable});
+  assert.deepEqual(restored.progress.levels.result.messages[0],turn);
+  assert.equal(restored.progress.language,'中文');
+  const broken=structuredClone(portable);delete broken.progress.levels.result.messages[0].board;
+  await assert.rejects(fresh.act('save_import',{save:broken}),/incomplete Guide board/);
+});
+
+test('a predicted question addresses its board and an unsuccessful rewrite keeps all later progress',async()=>{
+  const prompts=[];
+  const first={board:'\\(d=b-a\\)',message:'Focus on the sign of the difference.',predicted_question:'What happens at zero?'};
+  const poor={board:'1. Define the gap\n2. Add gaps\n3. Reverse signs\n4. Multiply\n5. Introduce the next lemma',
+    message:'We will cover several things now.'};
+  let reject=false;
+  const f=await setup({fetcher:async(_url,init)=>{
+    const body=JSON.parse(init.body),context=JSON.parse(promptText(body).split('CONTEXT DATA:\n')[1].split('\nReturn ONLY')[0]);
+    prompts.push({context,rewrite:body.messages.length>1});
+    if(!reject)return tutorReply(first);
+    if(body.messages.length===1)return tutorReply(poor);
+    return finalResponse(JSON.stringify({...poor,step_goal:'I understand the sign.',predicted_question:'Why?'}));
+  }});
+  await f.act('start');
+  await f.act('understand',{round_index:0});
+  await f.act('understand_all');
+  await f.act('start',{level_id:'proof'});
+  const previous=(await f.engine.request('/api/save/export')).progress;
+  reject=true;
+  await assert.rejects(f.act('predict',{round_index:0}),/fit one mathematical point/);
+  const context=prompts.at(-2).context;
+  assert.equal(context.player_message,first.predicted_question);
+  assert.deepEqual([context.current_conversation[0].board,context.current_conversation[0].content],[first.board,first.message]);
+  assert.deepEqual(context.other_level_conversations,{});
+  assert.equal(prompts.filter(row=>row.rewrite).length,1);
+  assert.deepEqual((await f.engine.request('/api/save/export')).progress,previous);
+});
+
+test('Chinese Guide explanations fit two sentences while ordinary chat retains its requested scope',async()=>{
+  const text='第一种情况是等号。第二种情况是严格小于。第三种情况是严格大于。';
+  const writing={board:'\\(d=0\\iff a=b\\)',message:'看差值的符号。差为零时两个数相等。',step_goal:'我理解差为零的情形。',predicted_question:'严格小于时差的符号呢？'};
+  const f=await setup({fetcher:async(_url,init)=>{
+    const body=JSON.parse(init.body),prompt=promptText(body);
+    if(prompt.startsWith('Respond to'))return finalResponse(JSON.stringify({message:text,understanding:none}));
+    return body.messages.length>1?finalResponse(JSON.stringify(writing)):tutorReply({...writing,message:text});
+  }});
+  await f.act('language',{language:'中文'});
+  const guide=await f.act('start');
+  assert.equal(guide.progress.levels.result.messages[0].content,writing.message);
+  await f.act('mode',{mode:'chat'});
+  const chat=await f.act('message',{mode:'chat',message:'把三种情况都说一下。'});
+  assert.deepEqual(chat.progress.levels.result.chat.messages.at(-1),{role:'assistant',content:text});
 });
