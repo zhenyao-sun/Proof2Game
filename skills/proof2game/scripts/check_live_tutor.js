@@ -65,11 +65,22 @@ async function main() {
     await page.locator('.blackboard').waitFor();
     const board = page.locator('.blackboard');
     const opening=await board.textContent(),speech=page.locator('#guide-narration');
+    const entries=board.locator(':scope > li'),firstItems=await entries.locator('.board-math').allTextContents();
     if (!opening.trim() || !(await speech.innerText()).trim()) throw new Error();
     await page.locator('#round-forward').click();
     if(!await page.locator('#round-forward').isDisabled())throw new Error();
     if(await speech.isVisible()||await board.textContent()!==opening)throw new Error();
     for(const id of ['board-confirm','board-predict']) if (!(await page.locator('#'+id).innerText()).trim()) throw new Error();
+    stage = 'receive a second Guide round on the same board';
+    await page.locator('#board-predict').click();
+    await speech.waitFor();
+    const secondItems=await entries.locator('.board-math').allTextContents();
+    if(!firstItems.length||secondItems.some(text=>!text.trim())||
+      firstItems.some((text,index)=>text!==secondItems[index]))throw new Error();
+    await page.locator('#round-back').click();
+    if(await entries.count()!==firstItems.length||await board.textContent()!==opening||await speech.isVisible())throw new Error();
+    await page.locator('#round-forward').click();
+    if(await entries.count()!==secondItems.length||!await speech.isVisible())throw new Error();
     stage = 'receive text Chat response';
     await page.locator('#mobile-chat').click();
     await page.locator('#chat-input').fill('Can you draw the relation in this example? Please explain it briefly in words.');
@@ -86,7 +97,8 @@ async function main() {
     const result=restored || await page.evaluate(async()=>({verified:window.proof2gameBrowser.connection().authenticated,
       save:await window.proof2gameBrowser.request('/api/save/export')}));
     const lesson=result.save.progress.levels[game.levels[0].id];
-    if (!result.verified || !lesson?.messages.some(m=>m.role==='assistant'&&m.board?.trim()&&m.content?.trim()) ||
+    if (!result.verified || lesson?.messages.filter(m=>m.role==='assistant'&&Array.isArray(m.board)&&m.content?.trim()).length<2 ||
+        !lesson?.messages.some(m=>m.board?.some(item=>['main','side'].includes(item.kind)&&item.math.trim())) ||
         !lesson.chat?.messages.some(m=>m.role==='assistant') || JSON.stringify(result.save).includes(key) ||
         credentialLeak || !checks.verification || !checks.guide || !checks.chat || !statuses.includes(200)) throw new Error();
     console.log(JSON.stringify({browser:'WebKit',version:browser.version(),origin:'loopback',provider:'api.deepseek.com',

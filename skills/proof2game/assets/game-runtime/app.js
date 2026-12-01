@@ -47,7 +47,8 @@
     if((!boardGame&&!mobileLayout())||!currentLevel)return;
     const panel=panelName(),view=levelViews.get(currentLevel);
     const scroller=panel==='content'?document.querySelector('.component-scroll'):$('messages');
-    scroller.scrollTop=view?.positions[panel]||0;
+    if(boardGame && panel==='guide' && view?.positions[panel]===undefined)revealBoardEntry();
+    else scroller.scrollTop=view?.positions[panel]||0;
   }
   function chatMode(id=currentLevel){
     if(pendingViewMode?.levelId===id)return pendingViewMode.mode;
@@ -152,11 +153,11 @@
   Object.assign(en,{ask:'Ask',retryPassage:'Retry next passage',retry:'Retry',confirmStep:'Do you understand this passage?',confirmLevel:'Do you understand this level?',thinkTopic:'Thinking about'});
   Object.assign(zh,{ask:'提问',retryPassage:'重试下一段',retry:'重试',confirmStep:'你理解这一段了吗？',confirmLevel:'你理解这一关了吗？',thinkTopic:'正在梳理'});
   Object.assign(en,{original:'Original',referenceHistory:'Reference navigation',referenceBack:'Previous reference view',referenceForward:'Next reference view',rounds:'Guide history',guideBack:'Back one Guide screen',guideForward:'Forward one Guide screen',
-    restart:'Restart level',cancel:'Cancel',sendShort:'Send',
+    mainItem:'Main item',sideItem:'Side item',selectSide:'Select side item',eraseItem:'Erase',invalidBoardItem:'Only a visible side item on the current board can be erased.',restart:'Restart level',cancel:'Cancel',sendShort:'Send',
     restartImpact:'Return to the opening of this level? All learning since you first entered it, including progress in other levels, will be reset. Your manual saves are kept.',
     unsupportedSave:'This save format is unsupported. Your current progress and the source save are preserved.',invalidSave:'This save contains invalid learning history.'});
   Object.assign(zh,{original:'原文',referenceHistory:'引用导航',referenceBack:'返回引用来源',referenceForward:'前往被引位置',rounds:'讲解历史',guideBack:'引导后退一页',guideForward:'引导前进一页',
-    restart:'重新开始',cancel:'取消',sendShort:'发送',
+    mainItem:'主线条目',sideItem:'支线条目',selectSide:'选择支线条目',eraseItem:'擦除',invalidBoardItem:'只能擦除当前黑板上可见的支线条目。',restart:'重新开始',cancel:'取消',sendShort:'发送',
     restartImpact:'回到本关开场？首次进入本关以后的学习记录将重置，包括其他关卡的对话、通关和解锁。独立手动存档会保留。',
     unsupportedSave:'不支持此存档格式，当前进度及源存档均已保留。',invalidSave:'存档中的学习记录无效。'});
   function language(){return state?.game?.chinese&&state.progress.language==='中文'?'中文':'English';}
@@ -855,27 +856,88 @@
   function moveBoard(index,expanded=false){
     const {view,rounds}=activeBoard();
     if(!rounds.includes(index))return;
-    const changedBoard=view.index!==index;
     view.index=index;view.expanded=expanded;
     renderLevel();
-    if(changedBoard)$('messages').scrollTop=0;
   }
   function moveGuideScreen(direction){
     const {rounds,screen}=activeBoard(),target=screen+direction;
     if(target<0||target>=2*rounds.length)return;
     moveBoard(rounds[Math.floor(target/2)],target%2===1);
   }
-  function drawBoard(level){
+  function revealBoardEntry(){
+    const scroller=$('messages'),entry=scroller.querySelector('.board-entry:last-child');
+    if(entry)scroller.scrollTop=entry.offsetTop-parseFloat(getComputedStyle(scroller).paddingTop);
+  }
+  function selectSideItem(entry){
+    const board=entry.parentElement,selected=board.querySelector('.erase-item');
+    if(selected){
+      const previous=selected.parentElement;
+      previous.querySelector('.board-pick').setAttribute('aria-pressed','false');
+      selected.remove();
+      if(previous===entry)return;
+    }
+    const pick=entry.querySelector('.board-pick');
+    if(!pick||pick.hidden||busy||saveBusy)return;
+    pick.setAttribute('aria-pressed','true');
+    const erase=element('button','erase-item',t('eraseItem'));erase.type='button';
+    erase.addEventListener('click',()=>{
+      const {view}=activeBoard();
+      act('erase_side',{round_index:view.index,responses:view.expanded,item_round:Number(entry.dataset.round),item_index:Number(entry.dataset.item)});
+    });
+    entry.append(erase);
+  }
+  function writeBoardItem(item,level){
+    const entry=element('li','board-entry'),math=element('div','board-math');
+    entry.dataset.round=String(item.round);entry.dataset.item=String(item.index);entry.dataset.kind=item.kind;
+    entry.boardSource=item.math;entry.setAttribute('aria-roledescription',t(item.kind==='side'?'sideItem':'mainItem'));
+    renderRich(math,item.math,{macroLevelId:level.id});
+    entry.append(math);
+    if(item.kind==='side'){
+      const pick=element('button','board-pick');pick.type='button';
+      pick.setAttribute('aria-label',t('selectSide'));pick.title=t('selectSide');pick.setAttribute('aria-pressed','false');
+      entry.prepend(pick);
+      entry.addEventListener('click',event=>{
+        if(!pick.hidden&&!event.target.closest('a,.erase-item'))selectSideItem(entry);
+      });
+    }
+    return entry;
+  }
+  function drawBoard(level,history){
     const {view,rounds,message,screen}=activeBoard();
     const messages=$('messages');
+    let board=messages.firstElementChild,changed=false;
     if(message){
-      const board=element('article','blackboard math-content');
-      renderRich(board,message.board,{macroLevelId:level.id});
-      messages.append(board);
+      if(!board?.classList.contains('blackboard')||board.dataset.level!==level.id||board.dataset.language!==language()){
+        board=element('ul','blackboard math-content');
+        board.dataset.level=level.id;board.dataset.language=language();
+        messages.replaceChildren(board);
+      }
+      const visible=window.proof2gameBrowser.visibleBoard(history,view.index,view.expanded);
+      const key=item=>item.round+':'+item.index;
+      const retained=new Map(Array.from(board.children,entry=>[entry.dataset.key,entry]));
+      const last=board.lastElementChild,selectedRound=String(view.index);
+      const editable=view.index===rounds.at(-1) && (view.expanded||!history.board_erasures?.some(event=>event.at===view.index&&event.responses));
+      const visibleKeys=new Set(visible.map(key));
+      for(const [id,entry] of retained)if(!visibleKeys.has(id))entry.remove();
+      // Retain existing KaTeX nodes and their individual horizontal positions.
+      for(const [position,item] of visible.entries()){
+        const id=key(item);let entry=retained.get(id);
+        if(!entry||entry.boardSource!==item.math||entry.dataset.kind!==item.kind){
+          entry?.remove();entry=writeBoardItem(item,level);entry.dataset.key=id;
+          board.insertBefore(entry,board.children[position]||null);
+        }
+        const pick=entry.querySelector('.board-pick');
+        if(pick){
+          pick.hidden=!editable;pick.disabled=busy||saveBusy;
+          if(!editable||board.dataset.round!==selectedRound){entry.querySelector('.erase-item')?.remove();pick.setAttribute('aria-pressed','false');}
+        }
+      }
+      changed=board.dataset.round!==selectedRound && last!==board.lastElementChild;
+      board.dataset.round=selectedRound;
       renderRich($('guide-narration'),message.content,{macroLevelId:level.id});
       renderRich($('board-confirm'),message.step_goal,{macroLevelId:level.id});
       renderRich($('board-predict'),message.predicted_question,{macroLevelId:level.id});
-    }
+    }else messages.replaceChildren();
     $('round-back').disabled=screen<=0;
     $('round-forward').disabled=screen<0||screen===2*rounds.length-1;
     $('level-dialog').dataset.expanded=String(view.expanded);
@@ -883,6 +945,7 @@
     $('board-choices').hidden=!view.expanded||!message;
     $('board-confirm').disabled=busy||saveBusy;
     $('board-predict').disabled=busy||saveBusy;
+    return changed;
   }
   async function answerBoard(action,message){
     if(busy||saveBusy)return;
@@ -955,9 +1018,9 @@
       !(done||levelState(currentLevel).messages.length||levelState(currentLevel).chat?.messages.length);
     const messages=$('messages'),reading=messages.scrollTop;
     messages.style.paddingBottom='';
-    messages.replaceChildren();
     const blackboard=boardGame&&!regular;
-    if(blackboard)drawBoard(level);
+    const newBoardEntry=blackboard && drawBoard(level,saved);
+    if(!blackboard)messages.replaceChildren();
     for (const [messageIndex,message] of (blackboard?[]:saved.messages || []).entries()) {
       const article=element('article',`chat-message ${message.role==='user'?'user':'assistant'}`);
       article.dataset.messageIndex=String(messageIndex);
@@ -998,7 +1061,8 @@
       messages.append(element('p','empty-message',t(empty)));
     }
     if(alignedPassage?.levelId===currentLevel && !regular && !contentPanel)reservePassageSpace(alignedPassage.index);
-    messages.scrollTop=reading;
+    if(newBoardEntry)revealBoardEntry();
+    else messages.scrollTop=reading;
     updateTopic();
     const controls=$('step-controls');controls.replaceChildren();
     if(failedRequest && !busy && failedRequest.levelId===level.id && failedRequest.mode===chatMode() &&
@@ -1176,12 +1240,13 @@
     if (action!=='connection' && !currentLevel) return false;
     const levelId=currentLevel, mode=chatMode(), wasComplete=completed().has(levelId);
     if(action==='message' && alignedPassage?.levelId===levelId)alignedPassage=null;
-    const boardIndex=boardGame&&mode==='guide'?activeBoard(levelId).view.index:null;
+    const boardView=boardGame&&mode==='guide'?activeBoard(levelId).view:null;
+    const boardIndex=boardView?.index,boardExpanded=boardView?.expanded;
     const initialDraft=chatInput.value;
-    const priorChoice=boardGame?state.round_choices?.[levelId]?.[extras.round_index]:null;
+    const priorChoice=boardGame&&action!=='erase_side'?state.round_choices?.[levelId]?.[extras.round_index]:null;
     const epoch=++actionEpoch;
     pendingTask={action,levelId,mode};pendingTopic=null;
-    busy=true; pendingLabel=['complete','understand_all','mode'].includes(action)?'saving':action==='message'&&chatMode()==='chat'?'thinking':'waiting';
+    busy=true; pendingLabel=['complete','understand_all','mode','erase_side'].includes(action)?'saving':action==='message'&&chatMode()==='chat'?'thinking':'waiting';
     notice('level-error','');notice('global-error','');
     const signature=JSON.stringify({level_id:currentLevel,action,mode:chatMode(),...extras,revision:state.progress.revision});
     const requestId=failedRequest?.signature===signature?failedRequest.request_id:crypto.randomUUID();
@@ -1226,8 +1291,8 @@
         const view=boardViews.get(levelId);
         const nextIndex=result.progress.levels[levelId]?.messages.findIndex((m,i)=>i>boardIndex&&m.role==='assistant')??-1;
         const editingNextDraft=nextDraft?.edited||(!nextDraft&&document.activeElement===chatInput&&chatInput.value!==initialDraft);
-        if(nextIndex>=0 && !editingNextDraft && view?.index===boardIndex && currentLevel===levelId && !contentPanel && chatMode()==='guide' && $('level-dialog').open){
-          view.index=nextIndex;view.expanded=false;$('messages').scrollTop=0;
+        if(nextIndex>=0 && !editingNextDraft && view?.index===boardIndex && view.expanded===boardExpanded && currentLevel===levelId && !contentPanel && chatMode()==='guide' && $('level-dialog').open){
+          view.index=nextIndex;view.expanded=false;
         }
       }
       accept(result);
@@ -1670,6 +1735,26 @@
   $('mode-chat').addEventListener('click',()=>switchMode('chat'));
   for(const id of ['language-map','language-level'])$(id).addEventListener('change',()=>switchLanguage($(id).value));
   if(boardGame){
+    const paper=$('messages');let boardDrag=null;
+    // A rotated DOM scrollport still interprets native panning in physical screen axes.
+    paper.addEventListener('touchstart',event=>{
+      boardDrag=null;
+      if(document.documentElement.dataset.rotated!=='true'||panelName()!=='guide'||event.touches.length!==1)return;
+      const touch=event.touches[0],math=event.target.closest('.rendered-equation,.rendered-inline');
+      boardDrag={id:touch.identifier,x:touch.clientX,y:touch.clientY,top:paper.scrollTop,left:math?.scrollLeft||0,
+        math:math?.scrollWidth>math?.clientWidth+1?math:null,axis:null};
+    },{passive:true});
+    paper.addEventListener('touchmove',event=>{
+      const drag=boardDrag,touch=event.touches[0];
+      if(!drag||event.touches.length!==1||touch.identifier!==drag.id){boardDrag=null;return;}
+      const dx=touch.clientX-drag.x,dy=touch.clientY-drag.y;
+      if(!drag.axis&&Math.max(Math.abs(dx),Math.abs(dy))>5)drag.axis=Math.abs(dx)>=Math.abs(dy)?'paper':'formula';
+      if(!drag.axis)return;
+      event.preventDefault();
+      if(drag.axis==='paper')paper.scrollTop=drag.top+dx;
+      else if(drag.math)drag.math.scrollLeft=drag.left-dy;
+    },{passive:false});
+    for(const type of ['touchend','touchcancel'])paper.addEventListener(type,()=>{boardDrag=null;},{passive:true});
     $('round-back').addEventListener('click',()=>moveGuideScreen(-1));
     $('round-forward').addEventListener('click',()=>moveGuideScreen(1));
     $('board-confirm').addEventListener('click',event=>{

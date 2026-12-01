@@ -424,8 +424,20 @@ body.board-game { margin:0; overflow:hidden; }
 .board-game .component-footer button { width:auto; min-height:38px; }
 .board-game .chat-panel { display:flex; flex-direction:column; overflow:hidden; background:#f3f4eb; }
 .board-game #messages { flex:1 1 auto; min-height:0; max-height:none; overflow:auto; scroll-behavior:auto; }
-.board-game [data-panel="guide"] #messages { background:#173b30; color:#f4f6dc; padding:clamp(10px,4vmin,38px) max(20px,6%); }
-.board-game .blackboard { max-width:82ch; margin:auto; font:400 clamp(16px,3.7vmin,25px)/1.55 var(--serif); }
+.board-game [data-panel="guide"] #messages { position:relative; overflow-x:hidden; overscroll-behavior:contain;
+  background:#173b30; color:#f4f6dc; padding:clamp(10px,4vmin,38px) max(20px,6%); }
+:root[data-rotated="true"] .board-game [data-panel="guide"] #messages { touch-action:pinch-zoom; }
+.board-game .blackboard { max-width:82ch; margin:auto; padding-inline-start:1.4em; list-style:disc;
+  font:400 clamp(16px,3.7vmin,25px)/1.55 var(--serif); }
+.board-game .board-entry { position:relative; padding-inline-start:.15em; }
+.board-game .board-entry + .board-entry { margin-block-start:1em; }
+.board-game .board-entry[data-kind="side"] { list-style-type:circle; color:#d7e6d7; }
+.board-game .board-entry:has(.board-pick:not([hidden])) { cursor:pointer; }
+.board-game .board-pick { position:absolute; left:-1.7em; top:0; width:1.7em; height:2em;
+  padding:0; border:0; background:transparent; color:inherit; font:inherit; }
+.board-game .board-entry:has(.board-pick[aria-pressed="true"])::marker { color:#ffda93; }
+.board-game .erase-item { border:1px solid #9dae96; border-radius:4px; padding:3px 9px;
+  background:transparent; color:#fff1c7; font:500 14px/1.4 var(--sans); }
 .board-game .blackboard .prose-run { font:inherit; margin:0 0 .55em; }
 .board-game .blackboard .internal-reference, .board-game .blackboard a { color:#f8d995; }
 .board-game .blackboard .equation-frame, .board-game .blackboard .equation-scroll { background-color:transparent; color:inherit; }

@@ -112,6 +112,21 @@ function assertSafeData(value,depth=0){
     assertSafeData(item,depth+1);
   }
 }
+function validBoard(items){
+  return Array.isArray(items)&&items.every(item=>item && Object.keys(item).every(key=>key==='kind'||key==='math')&&
+    ['main','side'].includes(item.kind)&&typeof item.math==='string'&&item.math.trim());
+}
+function visibleBoard(level,through=(level?.messages.length??0)-1,responses=true){
+  const items=[];
+  const erased=new Set((level?.board_erasures||[]).filter(event=>event.at<through||event.at===through&&(!event.responses||responses)).map(event=>event.round+':'+event.index));
+  for(const [round,message] of (level?.messages||[]).entries()){
+    if(round>through)break;
+    if(message.role==='assistant')message.board.forEach((item,index)=>{
+      if(!erased.has(round+':'+index))items.push({round,index,...item});
+    });
+  }
+  return items;
+}
 function validateProgress(value){
   if(value?.schema!==2)fail('This save format is unsupported. The original save is preserved.',400,'unsupportedSave');
   assertSafeData(value);
@@ -125,10 +140,15 @@ function validateProgress(value){
     for(const state of [level,...(level.chat!==undefined?[level.chat]:[])]){
       if(!state||typeof state!=='object'||Array.isArray(state)||!Array.isArray(state.messages)||![null,'step','goal_confirmation','awaiting_continuation'].includes(state.phase)||state.draft!==undefined&&(typeof state.draft!=='string'||state.draft.length>30000))fail('Save has an invalid level.');
       if(state.messages.some(m=>!m||typeof m!=='object'||Array.isArray(m)||!['user','assistant'].includes(m.role)||typeof m.content!=='string'||m.phase!==undefined&&!['step','goal_confirmation'].includes(m.phase)||m.step_goal!==undefined&&typeof m.step_goal!=='string'||m.branch_complete!==undefined&&typeof m.branch_complete!=='boolean'))fail('Save has an invalid conversation.');
-      for(const m of state.messages){
-        if(state===level && m.role==='assistant' && (typeof m.board!=='string'||!m.board.trim()||!m.content.trim()||typeof m.step_goal!=='string'||!m.step_goal.trim()||
-            typeof m.predicted_question!=='string'||!m.predicted_question.trim()||!['step','goal_confirmation'].includes(m.phase)))
-          fail('Save contains an incomplete Guide board.',400,'invalidSave');
+      const opening=state===level?state.messages.findIndex(m=>m.role==='assistant'):-1;
+      for(const [index,m] of state.messages.entries()){
+        if(state===level && m.role==='assistant'){
+          // Earlier v2 snapshots stored one untyped piece of board writing per round.
+          if(typeof m.board==='string')m.board=m.board.trim()?[{kind:'main',math:m.board}]:[];
+          if(!validBoard(m.board)||index===opening&&!m.board.length||!m.content.trim()||
+              typeof m.step_goal!=='string'||!m.step_goal.trim()||typeof m.predicted_question!=='string'||!m.predicted_question.trim()||!['step','goal_confirmation'].includes(m.phase))
+            fail('Save contains an incomplete Guide board.',400,'invalidSave');
+        }
         if(m.before_phase!==undefined&&![null,'step','goal_confirmation'].includes(m.before_phase)||m.before_completed!==undefined&&(!Array.isArray(m.before_completed)||m.before_completed.some((id,i)=>id!==game.levels[i]?.id))||m.before_understanding_count!==undefined&&(!Number.isSafeInteger(m.before_understanding_count)||m.before_understanding_count<0||m.before_understanding_count>(state.understanding||[]).length)||m.turn_id!==undefined&&(typeof m.turn_id!=='string'||m.turn_id.length>200))fail('Save has invalid withdrawal metadata.');
       }
       // Historical nested metadata is retained as history, never as a pending agenda.
@@ -140,6 +160,16 @@ function validateProgress(value){
             confirmation.confirms<0||state.messages[confirmation.confirms]?.role!=='assistant'||
             event?.kind!=='confirm'||event.scope!=='passage'||event.level_id!==id||
             event.message_index!==state.messages.length-1)fail('Save has an invalid pending passage.');
+      }
+    }
+    if(level.board_erasures!==undefined){
+      if(!Array.isArray(level.board_erasures))fail('Save contains invalid board erasures.',400,'invalidSave');
+      const erased=new Set();let previous=-1;
+      for(const event of level.board_erasures){
+        const {round,index,at,responses}=event||{},key=round+':'+index,screen=2*at+Number(responses);
+        if(![round,index,at].every(n=>Number.isSafeInteger(n)&&n>=0)||typeof responses!=='boolean'||at<round||screen<previous||erased.has(key)||
+          level.messages[at]?.role!=='assistant'||level.messages[round]?.board?.[index]?.kind!=='side')fail('Save contains an invalid side-item erasure.',400,'invalidSave');
+        erased.add(key);previous=screen;
       }
     }
   }
@@ -158,7 +188,14 @@ function validateProgress(value){
         (frame.action==='message'&&(typeof frame.message!=='string'||!frame.message.trim()||frame.message.length>30000)))
       fail('Save has invalid action history.');
     const current=known.get(frame.level_id);
-    if(!current||!validBefore(frame.before,current))fail('Save has invalid action history.');
+    if(!current||!validBefore(frame.before,current)||
+        (current.erasure_count||0)!==(frame.before?.erasure_count||0)+Number(frame.action==='erase_side'))fail('Save has invalid action history.');
+    if(frame.action==='erase_side'){
+      const level=value.levels[frame.level_id],event=level.board_erasures[current.erasure_count-1];
+      const count=frame.before?.guide.message_count;
+      if(frame.mode!=='guide'||!count||event.at>=count||level.messages.slice(event.at+1,count).some(m=>m.role==='assistant'))
+        fail('Save contains a misplaced board erasure.',400,'invalidSave');
+    }
     if(frame.before)known.set(frame.level_id,frame.before);
     else known.delete(frame.level_id);
     completedCount=frame.completed_count;
@@ -167,7 +204,7 @@ function validateProgress(value){
   if(value.last_learning_turn!==undefined&&value.last_learning_turn!==null&&typeof value.last_learning_turn!=='string')fail('Save has invalid turn metadata.');
   return value;
 }
-const LEARNING_ACTIONS=new Set(['enter','mode','complete','understand_all','start','understand','predict','message']);
+const LEARNING_ACTIONS=new Set(['enter','mode','complete','understand_all','start','understand','predict','message','erase_side']);
 function conversationBefore(value){
   return {message_count:value.messages.length,understanding_count:value.understanding?.length??null,phase:value.phase,
     ...(value.draft!==undefined?{draft:value.draft}:{})};
@@ -175,12 +212,14 @@ function conversationBefore(value){
 function levelBefore(level){
   if(!level)return null;
   return {guide:conversationBefore(level),chat:level.chat?conversationBefore(level.chat):null,
+    ...(level.board_erasures?.length?{erasure_count:level.board_erasures.length}:{}),
     ...(level.mode!==undefined?{mode:level.mode}:{})};
 }
 function validBefore(before,current){
   if(before===null)return true;
   if(!before||typeof before!=='object'||Array.isArray(before)||
-      before.mode!==undefined&&!['guide','chat'].includes(before.mode))return false;
+      before.mode!==undefined&&!['guide','chat'].includes(before.mode)||
+      before.erasure_count!==undefined&&(!Number.isSafeInteger(before.erasure_count)||before.erasure_count<0||before.erasure_count>(current.erasure_count||0)))return false;
   function validConversation(prior,now){
     if(!prior||!now||!Number.isSafeInteger(prior.message_count)||prior.message_count<0||
         prior.message_count>now.message_count||![null,'step','goal_confirmation','awaiting_continuation'].includes(prior.phase)||
@@ -208,6 +247,8 @@ function restoreFrame(next,frame){
     else state.draft=before.draft;
   }
   restoreConversation(level,original.guide);
+  if(original.erasure_count)level.board_erasures.length=original.erasure_count;
+  else delete level.board_erasures;
   if(!original.chat)delete level.chat;
   else restoreConversation(level.chat,original.chat);
   if(original.mode===undefined)delete level.mode;
@@ -243,7 +284,8 @@ function cancelTurns(){
 
 const confirmationSchema={type:'object',properties:{kind:{type:'string',enum:['none','confirm','correct']},scope:{type:'string',enum:['partial','passage','level']},description:{type:'string'},quote:{type:'string'},level_id:{type:['string','null'],enum:[null,...game.levels.map(level=>level.id)]}},required:['kind','scope','description','quote','level_id'],additionalProperties:false};
 const guideWriting={
-  board:{type:'string',description:'The mathematical writing on the board: one relation, definition, hypothesis or short mathematical statement. Use LaTeX delimiters for notation. No spoken explanation.'},
+  board:{type:'array',description:'New mathematical items to append. Return [] for a round that explains existing writing. Start the level with meaningful mathematics.',
+    items:{type:'object',properties:{kind:{type:'string',enum:['main','side']},math:{type:'string',description:'One complete mathematical point. Keep a compound formula together, using LaTeX delimiters.'}},required:['kind','math'],additionalProperties:false}},
   message:{type:'string',description:'One or two short spoken-style sentences below the board, guiding the player through just this mathematical point.'},
   step_goal:{type:'string',description:'A brief first-person response confirming this point, or completing the level on a closing board.'},
   predicted_question:{type:'string',description:'The question or feedback this player is most likely to have about this point.'}
@@ -258,20 +300,23 @@ function proseOnly(text){
   return text.replace(/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$[^$\n]*?\$/g,
     run=>' x '+[...run.matchAll(/\\(?:text|mbox)\{([^{}]*)\}/g)].map(match=>match[1]).join(' ')+' ');
 }
-function guideWritingIssue(answer,space,language){
+function guideWritingIssue(answer,space,language,opening){
   const locale=language===CHINESE?'zh':'en';
   const words=new Intl.Segmenter(locale,{granularity:'word'});
   const countWords=text=>[...words.segment(text)].filter(part=>part.isWordLike).length;
-  if(typeof answer.board!=='string'||!answer.board.trim())return 'Write a separate, nonempty mathematical board.';
-  const speech=proseOnly(answer.message).trim(),written=proseOnly(answer.board).trim();
+  if(!validBoard(answer.board)||opening&&!answer.board.length)
+    return 'Use an array of mathematical items with kind main or side and a math string. The first board needs at least one mathematical item. A later round may return [].';
+  const speech=proseOnly(answer.message).trim();
   const sentences=[...new Intl.Segmenter(locale,{granularity:'sentence'}).segment(speech)];
   const list=/^\s*(?:#{1,6}\s|(?:\d+[.)]|[-*•])\s)/m;
   if(sentences.length>2||countWords(speech)>space.words||list.test(answer.message)||/\\\[|\$\$|\n\s*\n/.test(answer.message))
     return 'Put one or two short spoken sentences in message. Put display mathematics on the board.';
-  const rows=answer.board.trim().split(/\n+/).filter(line=>line.trim()&&!/^(?:\\\[|\\\]|\$\$)$/.test(line.trim()));
-  const addressesPlayer=/\b(?:welcome|we|you|let['’]s|let us)\b|欢迎|我们|你(?:可以|会|看)|请看/iu.test(written);
-  if(addressesPlayer||rows.length>space.rows+1||countWords(written)>space.words||list.test(answer.board)||answer.board.trim()===answer.message.trim())
-    return 'Write only the mathematical content of one small step on the board. Move the spoken explanation to message and leave later ideas for later boards.';
+  for(const {math} of answer.board){
+    const written=proseOnly(math).trim(),rows=written.split(/\n+/).filter(line=>line.trim());
+    const addressesPlayer=/\b(?:welcome|we|you|let['’]s|let us)\b|欢迎|我们|你(?:可以|会|看)|请看/iu.test(written);
+    if(addressesPlayer||rows.length>space.rows+1||countWords(written)>space.words||list.test(written)||math.trim()===answer.message.trim())
+      return 'Write only the mathematics of an item. Move the spoken explanation to message and leave later ideas for later rounds.';
+  }
   return null;
 }
 const passageSchema={type:'object',properties:passageFields,required:Object.keys(passageFields),additionalProperties:false};
@@ -283,13 +328,15 @@ An unconfirmed explanation is disposable: feedback calls for rethinking the appr
 
 Teach ONE mathematical point per turn. Choose the smallest definition, relation or inference that answers this player now. A response to their specific question stays with that point. Defer the next consequence, example, case or topic to a later turn. A new level opens warmly and takes its first small step without surveying the level.
 
-Generate two separate pieces. In board, write only the mathematics the player needs to see: the relation or definition, its essential hypotheses, and any necessary notation. Use the concise wording of a classroom blackboard. In message, speak naturally to the player in one or two SHORT sentences about what to notice on that board. Keep greetings and explanatory prose in message. Do not read the board back, enumerate topics, put a lesson in the notation, or repeat the responses. A longer source expression belongs intact in Original; use a mathematically faithful local part if that is enough. Keep enough notation or definitions for this step to make sense. The landscape viewport's writing target is supplied in context.guide_space; narrow the subject to fit.
+The blackboard stays on screen across rounds. On the first turn, write the mathematics needed to begin. Each item is a single complete mathematical point. Mark an essential definition, hypothesis or inference on the level’s reasoning path as main. Mark a supplementary example, alternative calculation, or aside as side. Choose the kind by its actual mathematical role. A compound equation or aligned calculation can be a single item; you can explain its individual parts in several later rounds. For each later turn, first consult context.visible_board. If the current point is already there, return an empty board array [] and teach from it. Add an item only when there is new mathematics worth writing. Players may erase side items. Use the visible board when referring to what players can see; their earlier dialogue and understanding remain in context.current_conversation. Keep necessary hypotheses, notation and the structure of complete formulas intact. Put only mathematics in each item's math field. The game supplies its bullet.
+
+In message, guide the player in one or two SHORT spoken sentences through one point in the visible mathematics. Name the part they should look at when several are on the board. Keep greetings and spoken explanation here. Avoid reading the whole board aloud, surveying topics or repeating the responses. Apply the landscape writing target in context.guide_space to this explanation and to prose on the board. A complete mathematical expression may use more space and can scroll. Use a local part of a long source expression when it suffices; the full source is available in Original.
 
 In step_goal write the player's brief first-person confirmation of this exact point; at goal_confirmation it explicitly confirms completion of this level. In predicted_question write the question or feedback this player is most likely to have now, in their voice. Ground both choices in this board and the player's actual earlier interactions. An explanation, a board and a predicted response are never evidence that the player understood.
 
 Explain the actual material. Call every convention level Convention in English or 约定 in Chinese, without a section-name suffix. Counterexamples may clarify a defect, but do not repair or rewrite the source or find replacement proofs. A player can complete a level by understanding its argument and defect. For a substantial flaw, give its location and encourage the player to share the saved conversation with the person who supplied the game. No quizzes or demonstrations are required.
 
-Return board, message, step_goal, predicted_question and phase. phase=goal_confirmation means a closing invitation, never automatic completion. You may use the whole conversation and confirmed understanding; legacy return/resume metadata has no teaching authority.
+Return board (an array of new typed mathematical items or []), message, step_goal, predicted_question and phase. phase=goal_confirmation means a closing invitation, never automatic completion. You may use the whole conversation and confirmed understanding; legacy return/resume metadata has no teaching authority.
 
 `+resourceInstructions;
 const openingInstructions='Introduce the active level using its source text and the supplied supporting material. A statement opening explains the result; a proof opening explains the proof; a convention opening introduces its definitions and setting.';
@@ -305,7 +352,7 @@ function confirmPassage(state,levelId,language){
   state.understanding=[...(state.understanding||[]),{kind:'confirm',scope:'passage',level_id:levelId,description:state.messages[confirmation.confirms]?.step_goal||state.messages[confirmation.confirms]?.content||'',quote:confirmation.content,message_index:state.messages.length-1}];
   state.phase='awaiting_continuation';
 }
-function tutorMessages(messages){return messages.map(({role,content,board,phase,step_goal,predicted_question,confirms,understanding})=>({role,content,...(board?{board,predicted_question}:{}),...(phase?{phase}:{}),...(step_goal?{step_goal}:{}),...(Number.isSafeInteger(confirms)?{confirms}:{}),...(understanding?{understanding}:{})}));}
+function tutorMessages(messages){return messages.map(({role,content,board,phase,step_goal,predicted_question,confirms,understanding})=>({role,content,...(Array.isArray(board)?{board,predicted_question}:{}),...(phase?{phase}:{}),...(step_goal?{step_goal}:{}),...(Number.isSafeInteger(confirms)?{confirms}:{}),...(understanding?{understanding}:{})}));}
 function levelImageFiles(){return imageFiles;}
 function openingReferences(level){
   const ids=new Set();
@@ -322,7 +369,7 @@ function makePrompt(next,level,action,message,mode='guide'){
   const language=languageOf(next),convention=language===CHINESE?'约定':'Convention';
   const context={language,level_index:game.levels.map(({id,type,title,kind,statement_number})=>({id,type,title:type==='convention'?convention:title,kind,statement_number})),available_confirmation:'Local understanding in Guide; whole-level completion by button only',level_completed:next.completed.includes(level.id),confirmed_understanding:saved?.understanding||[],references:references.map(({key,title,authors,file,pages,locations,version,public_date})=>({key,title,authors,file,pages,locations,version,public_date})),level:{...level,title:level.type==='convention'?convention:level.title,goal:level.type==='convention'?'Understand all the definitions, settings, assumptions and notation introduced in this convention':level.type==='statement'?'Understand this statement':'Understand the proof of this statement'},action,player_message:message||null,current_conversation:tutorMessages(saved?.messages||[]),notation_macros:game.math_macros||{},image_attachments:levelImageFiles(level)};
   context.mode=mode;
-  if(mode==='guide')context.guide_space=guideSpace();
+  if(mode==='guide'){context.guide_space=guideSpace();context.visible_board=visibleBoard(saved).map(({kind,math})=>({kind,math}));}
   if(opening){
     context.supporting_levels=openingReferences(level);
     context.manuscript=fullManuscript.filter(entry=>entry.binary_resource);
@@ -496,7 +543,9 @@ async function askTutor(next,level,action,message,control={},mode='guide',{prepa
     const understanding=checkAnswer();
     if(!regular){
       const space=guideSpace(),language=languageOf(next);
-      const issue=guideWritingIssue(answer,space,language);
+      const history=next.levels[level.id],previousBoard=visibleBoard(history);
+      const opening=!history?.messages.some(m=>m.role==='assistant');
+      const issue=guideWritingIssue(answer,space,language,opening);
       if(issue){
         // A rewrite can change the teaching text, never the player's evidence or the phase.
         signal.throwIfAborted();
@@ -505,11 +554,16 @@ async function askTutor(next,level,action,message,control={},mode='guide',{prepa
           {role:'user',content:'Rewrite this same Guide turn once. '+issue+' Choose a single mathematical point, preserve its meaning and produce only the four writing fields as JSON: board, message, step_goal, predicted_question. Keep the original phase and confirmation scope. Do not call tools.'});
         const rewrite=await finishTutorTurn(messages,await ask(messages,false),ask,report,signal);
         if(Object.keys(rewrite).some(key=>!Object.hasOwn(guideWriting,key))||
-           Object.keys(guideWriting).some(key=>typeof rewrite[key]!=='string'||!rewrite[key].trim()))
+           Object.keys(guideWriting).some(key=>key==='board'?!Array.isArray(rewrite.board):typeof rewrite[key]!=='string'||!rewrite[key].trim()))
           fail('The tutor could not separate the board and explanation. Please retry.',502);
         answer={...draft,...rewrite};
-        if(guideWritingIssue(answer,space,language))fail('The tutor could not fit one mathematical point and a short explanation. Please retry.',502);
+        if(guideWritingIssue(answer,space,language,opening))fail('The tutor could not fit one mathematical point and a short explanation. Please retry.',502);
       }
+      const written=new Set(previousBoard.map(item=>item.math.trim()));
+      answer.board=answer.board.filter(({math})=>{
+        const text=math.trim();if(written.has(text))return false;
+        written.add(text);return true;
+      });
     }
     return {...answer,understanding};
   }catch(error){
@@ -628,6 +682,17 @@ async function act(request){
   const next=copy(progress),action=request.action;
   const levelId=request.level_id,actionId=request.request_id||crypto.randomUUID();
   if(!byId.has(levelId)||levelStatus(next,levelId)==='hidden')fail('This level is locked.',403);
+  if(action==='erase_side'){
+    const level=next.levels[levelId],at=request.round_index,round=request.item_round,index=request.item_index,responses=request.responses;
+    if(mode!=='guide'||!level||at!==lastAssistantIndex(level)||typeof responses!=='boolean'||!Number.isSafeInteger(round)||!Number.isSafeInteger(index)||
+        !responses&&level.board_erasures?.some(event=>event.at===at&&event.responses)||
+        !visibleBoard(level,at).some(item=>item.round===round&&item.index===index&&item.kind==='side'))
+      fail('Only a visible side item on the latest board can be erased.',409,'invalidBoardItem');
+    next.learning_history.push(frameBefore(next,action,levelId,mode,actionId));
+    (level.board_erasures??=[]).push({round,index,at,responses});
+    discardPrepared();
+    return finishAction(next,request,signature);
+  }
   if(action==='restart'){
     const first=next.learning_history.findIndex(frame=>frame.level_id===levelId);
     if(first<0)return payload();
@@ -745,6 +810,7 @@ async function act(request){
 }
 
 return {
+  visibleBoard,
   async request(route,body){
     if(route==='/api/action'){
       // Web Locks coordinate writes across tabs; read-only payloads remain available during a turn.

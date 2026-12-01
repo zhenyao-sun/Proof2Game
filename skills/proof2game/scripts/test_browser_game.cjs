@@ -10,7 +10,8 @@ class MemoryStorage{
 const game=()=>({schema:1,id:'synthetic',snapshot_digest:'synthetic',model:'deepseek-flash',reasoning_effort:'medium',project_type:'unpublished',references:[],snapshot_files:{'snapshot/main.tex':'fixture'},manuscript:{files:['snapshot/main.tex']},levels:[{id:'result',type:'statement',paired:'proof',parent:null,text:'A synthetic statement',source_file:'snapshot/main.tex'},{id:'proof',type:'proof',paired:'result',parent:'result',text:'Synthetic proof',source_file:'snapshot/main.tex'}],chinese:{files:['translation/zh/main.tex'],levels:{result:{title:'结论',text:'合成结论'},proof:{title:'证明',text:'合成证明'}}}});
 function fixtureGame(){const value=game();value.snapshot_files['translation/zh/main.tex']='fixture';return value;}
 const none={kind:'none',scope:'partial',description:'',quote:'',level_id:null};
-const answer=(extra={})=>({board:String.raw`\(x^2\geq0\)`,message:'A short explanation.',step_goal:'I understand this passage',predicted_question:'Which assumption matters here?',phase:'step',understanding:none,...extra});
+const main=math=>[{kind:'main',math}];
+const answer=(extra={})=>({board:main(String.raw`\(x^2\geq0\)`),message:'A short explanation.',step_goal:'I understand this passage',predicted_question:'Which assumption matters here?',phase:'step',understanding:none,...extra});
 function tutorReply(fields) {
   return Response.json({choices:[{finish_reason:'stop', message:{content:JSON.stringify(answer(fields))}}]});
 }
@@ -672,10 +673,10 @@ test('an opening and a confirmed next step each reuse the matching background re
 test('Guide rewrites a crowded draft once, saves the mathematical board and speech, and keeps player evidence separate',async()=>{
   const calls=[];
   const crowded={
-    board:'Welcome! We will study strict and non-strict gaps, trichotomy and multiplication.',
+    board:main('Welcome! We will study strict and non-strict gaps, trichotomy and multiplication.'),
     message:'First we will define both gaps. Second we will cover trichotomy. Third we will prove sign reversal. Fourth we will multiply inequalities.',
   };
-  const writing={board:'\\(a,b\\in\\mathbb R,\\ d=b-a\\)',message:'Welcome. The difference measures how far the second number lies above the first.',
+  const writing={board:main('\\(a,b\\in\\mathbb R,\\ d=b-a\\)'),message:'Welcome. The difference measures how far the second number lies above the first.',
     step_goal:'I can identify the difference.',predicted_question:'What if the difference is zero?'};
   const fixture=await setup({fetcher:async(_url,init)=>{
     const body=JSON.parse(init.body);calls.push(body);
@@ -702,8 +703,8 @@ test('Guide rewrites a crowded draft once, saves the mathematical board and spee
 
 test('a predicted question addresses its board and an unsuccessful rewrite keeps all later progress',async()=>{
   const prompts=[];
-  const first={board:'\\(d=b-a\\)',message:'Focus on the sign of the difference.',predicted_question:'What happens at zero?'};
-  const poor={board:'1. Define the gap\n2. Add gaps\n3. Reverse signs\n4. Multiply\n5. Introduce the next lemma',
+  const first={board:main('\\(d=b-a\\)'),message:'Focus on the sign of the difference.',predicted_question:'What happens at zero?'};
+  const poor={board:main('1. Define the gap\n2. Add gaps\n3. Reverse signs\n4. Multiply\n5. Introduce the next lemma'),
     message:'We will cover several things now.'};
   let reject=false;
   const f=await setup({fetcher:async(_url,init)=>{
@@ -730,7 +731,7 @@ test('a predicted question addresses its board and an unsuccessful rewrite keeps
 
 test('Chinese Guide explanations fit two sentences while ordinary chat retains its requested scope',async()=>{
   const text='第一种情况是等号。第二种情况是严格小于。第三种情况是严格大于。';
-  const writing={board:'\\(d=0\\iff a=b\\)',message:'看差值的符号。差为零时两个数相等。',step_goal:'我理解差为零的情形。',predicted_question:'严格小于时差的符号呢？'};
+  const writing={board:main('\\(d=0\\iff a=b\\)'),message:'看差值的符号。差为零时两个数相等。',step_goal:'我理解差为零的情形。',predicted_question:'严格小于时差的符号呢？'};
   const f=await setup({fetcher:async(_url,init)=>{
     const body=JSON.parse(init.body),prompt=promptText(body);
     if(prompt.startsWith('Respond to'))return finalResponse(JSON.stringify({message:text,understanding:none}));
@@ -742,4 +743,82 @@ test('Chinese Guide explanations fit two sentences while ordinary chat retains i
   await f.act('mode',{mode:'chat'});
   const chat=await f.act('message',{mode:'chat',message:'把三种情况都说一下。'});
   assert.deepEqual(chat.progress.levels.result.chat.messages.at(-1),{role:'assistant',content:text});
+});
+
+test('several Guide rounds teach from a complete compound item and preserve optional writing across a portable save',async()=>{
+  const terms=Array.from({length:5},(_,i)=>'x_{'+i+'}^2');
+  const compound=[String.raw`\[`,String.raw`\begin{aligned}`,'S &= '+terms.join('\n+\n'),String.raw`\ge0`,String.raw`\end{aligned}`,String.raw`\]`].join('\n');
+  const prompts=[];
+  const f=await setup({fetcher:async(_url,init)=>{
+    const body=JSON.parse(init.body),prompt=promptText(body),context=JSON.parse(prompt.split('CONTEXT DATA:\n')[1].split('\nReturn ONLY')[0]);
+    prompts.push(context);
+    const board=context.action==='start'||context.player_message==='Repeat'?main(compound):
+      context.player_message==='Record a relation'?main(String.raw`\(T_1=x_1^2\)`):[];
+    return tutorReply({board,message:'Consider this term.',predicted_question:'What is meant at point '+prompts.length+'?'});
+  }});
+  let result=await f.act('start');
+  for(const message of ['Second term','Third term','Fourth term','Repeat'])result=await f.act('message',{message});
+  const turns=result.progress.levels.result.messages.filter(m=>m.role==='assistant');
+  assert.equal(turns.length,5);assert.deepEqual(turns.map(m=>m.board),[main(compound),[],[],[],[]]);
+  assert.equal(new Set(turns.map(m=>m.predicted_question)).size,5);
+  assert.equal(prompts.length,5,'raw source lines of a formula do not consume the oral budget');
+  assert.deepEqual(prompts.at(-1).visible_board,main(compound));
+  assert(prompts.at(-1).current_conversation.some(m=>m.board?.length===0&&m.predicted_question));
+  result=await f.act('message',{message:'Record a relation'});
+  assert.equal(f.engine.visibleBoard(result.progress.levels.result).length,2);
+  const save=await f.engine.request('/api/save/export'),fresh=await setup();
+  const restored=await fresh.act('save_import',{save});
+  assert.deepEqual(restored.progress.levels.result.messages,result.progress.levels.result.messages);
+  const old=structuredClone(save);
+  old.progress.levels.result.messages[0].board=compound;
+  assert.deepEqual((await fresh.act('save_import',{save:old})).progress.levels.result.messages[0].board,main(compound));
+  const invalid=structuredClone(save);invalid.progress.levels.result.messages[0].board=[];
+  await assert.rejects(fresh.act('save_import',{save:invalid}),/incomplete Guide board/);
+  const empty=await setup({fetcher:async()=>tutorReply({board:[]})});
+  await assert.rejects(empty.act('start'));
+  assert.deepEqual((await empty.engine.request('/api/game')).progress.levels,{});
+});
+
+test('erasing a side item is a replayable board-only event at the exact Guide screen',async()=>{
+  const opening=[...main(String.raw`\(a<b\)`),{kind:'side',math:String.raw`\(1<2\)`}];
+  const contexts=[];
+  const f=await setup({fetcher:async(_url,init)=>{
+    const context=JSON.parse(promptText(JSON.parse(init.body)).split('CONTEXT DATA:\n')[1].split('\nReturn ONLY')[0]);
+    contexts.push(context);
+    return tutorReply({board:context.action==='start'?opening:context.player_message==='Append the difference'?main(String.raw`\(b-a>0\)`):[]});
+  }});
+  await f.act('start');
+  let result=await f.act('understand',{round_index:0});
+  const before=structuredClone(result.progress.levels.result),round=before.messages.length-1;
+  const erase={round_index:round,item_round:0,item_index:1,responses:true};
+  await assert.rejects(f.act('erase_side',{...erase,item_index:0}),/side item/);
+  await assert.rejects(f.act('erase_side',{...erase,round_index:0}),/latest board/);
+  const beforeSave=(await f.act('save_create')).saves[0].id;
+  result=await f.act('erase_side',erase);
+  const after=result.progress.levels.result,board=(level,at,responses)=>f.engine.visibleBoard(level,at,responses).map(({kind,math})=>({kind,math}));
+  assert.deepEqual(after.messages,before.messages);assert.deepEqual(after.understanding,before.understanding);
+  assert.deepEqual(result.progress.completed,[]);assert.deepEqual(result.round_choices.result,{0:{action:'understand'}});
+  assert.deepEqual(board(after,0,true),opening);
+  assert.deepEqual(board(after,round,false),opening);
+  assert.deepEqual(board(after,round,true),opening.slice(0,1));
+  assert.equal(contexts.length,2,'erasing never calls the model');
+  await assert.rejects(f.act('erase_side',erase),/side item/);
+  result=await f.act('message',{round_index:round,message:'Append the difference'});
+  let state=result.progress.levels.result;
+  assert.deepEqual(board(state).map(m=>m.math),[opening[0].math,String.raw`\(b-a>0\)`]);
+  assert.deepEqual(contexts.at(-1).visible_board,opening.slice(0,1));
+  assert.deepEqual(contexts.at(-1).current_conversation[0].board,opening);
+  const save=await f.engine.request('/api/save/export');
+  const fresh=await setup();
+  result=await fresh.act('save_import',{save});
+  assert.deepEqual(board(result.progress.levels.result,round,true),opening.slice(0,1));
+  const invalid=structuredClone(save);invalid.progress.levels.result.board_erasures[0].index=0;
+  await assert.rejects(fresh.act('save_import',{save:invalid}),/invalid side-item erasure/);
+  result=await f.act('predict',{round_index:0});
+  state=result.progress.levels.result;
+  assert.deepEqual(board(state),opening);
+  assert.equal(state.board_erasures,undefined);
+  assert.deepEqual(state.messages.filter(m=>m.role==='assistant').map(m=>m.board),[opening,[]]);
+  assert.deepEqual((await f.engine.request('/api/saves/'+beforeSave+'/download')).progress.levels.result,before);
+  await fresh.act('restart');assert.deepEqual((await fresh.engine.request('/api/game')).progress.levels,{});
 });

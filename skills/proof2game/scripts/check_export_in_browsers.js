@@ -19,7 +19,8 @@ async function check(browserType, device) {
   const pageErrors = [], unexpected = [], failedRequests = [];
   const requests = {verification:0, guide:0, chat:0, preflight:0};
   let rejectPrediction=false, holdChat=null;
-  const wideFormula=String.raw`\[s=`+Array.from({length:65},(_,i)=>'x_{'+i+'}^2').join('+')+String.raw`\ge0\]`;
+  const terms=Array.from({length:5},(_,i)=>String.raw`\underbrace{(a_{`+i+'}+b_{'+i+'}+c_{'+i+'}+d_{'+i+'})^2}_{T_{'+i+'}}');
+  const wideFormula=[String.raw`\[`,String.raw`\begin{aligned}`,'S &= '+terms.join('\n+\n'),String.raw`\ge0`,String.raw`\end{aligned}`,String.raw`\]`].join('\n');
 
   try {
     const context = await browser.newContext({...device, locale:'en-US', reducedMotion:'reduce', serviceWorkers:'block'});
@@ -74,12 +75,18 @@ async function check(browserType, device) {
           if (chat) requests.chat++;
           else {
             requests.guide++;
-            Object.assign(reply, {phase:context.action==='predict'?'goal_confirmation':'step',
-              board:(context.action==='start'?wideFormula:String.raw`\[(x-`+requests.guide+String.raw`)^2\ge0\]`)+(context.level.id==='main'?' '+String.raw`\ref{ms:main}`:''),
+            const detail=/^Explain term (\d)/.exec(context.player_message||'');
+            const addition=/^Consider another real input, (\d+)/.exec(context.player_message||'');
+            const reuse=detail || ['Please explain this convention.','Explain the last relation again.','Use just the formula on the board.'].includes(context.player_message);
+            const closing=context.action==='predict'||context.player_message==='Use just the formula on the board.';
+            const math=(context.action==='start'?wideFormula:String.raw`\[(x-`+requests.guide+String.raw`)^2\ge0\]`)+(context.level.id==='main'?' '+String.raw`\ref{ms:main}`:'');
+            Object.assign(reply,{phase:closing?'goal_confirmation':'step',
+              board:reuse?[]:[{kind:addition&&[2,4].includes(Number(addition[1]))?'side':'main',math}],
               message:context.action==='start'?'Welcome. Every real square in this sum is nonnegative.':
-                context.action==='predict'?'Changing the real input cannot make its square negative.':'The same sign rule applies to this term.',
-              step_goal:context.action==='predict'?'I have understood this level.':'I understand the convention '+requests.guide+'.',
-              predicted_question:'Why does this hold in board '+requests.guide+'?'});
+                detail?'Look at term '+detail[1]+' in the displayed sum.':context.action==='predict'?'Changing the real input cannot make its square negative.':
+                context.player_message==='Use just the formula on the board.'?'Use the expression already shown.':'The same sign rule applies to this term.',
+              step_goal:closing?'I have understood this level.':'I understand the convention '+requests.guide+'.',
+              predicted_question:'Why does this hold in round '+requests.guide+'?'});
           }
           content = JSON.stringify(reply);
         }
@@ -139,15 +146,38 @@ async function check(browserType, device) {
     await expect(guide).toHaveAttribute('data-panel','guide');
     stage = 'Read the first Guide passage';
     const board=guide.locator('.blackboard'),speech=guide.locator('#guide-narration'),choices=guide.locator('#board-choices');
+    const entries=board.locator('.board-entry'),paper=guide.locator('#messages');
     const back=guide.locator('#round-back'),forward=guide.locator('#round-forward'),input=guide.locator('#chat-input');
     const revision=()=>page.evaluate(async()=>(await window.proof2gameBrowser.request('/api/game')).progress.revision);
+    const scrollTop=()=>paper.evaluate(node=>node.scrollTop);
+    async function firstResponses(){
+      for(let i=0;i<40&&!await back.isDisabled();i++)await back.tap();
+      await expect(back).toBeDisabled();await forward.tap();await expect(choices).toBeVisible();
+    }
+    async function latestResponses(){
+      for(let i=0;i<40&&!await forward.isDisabled();i++)await forward.tap();
+      await expect(forward).toBeDisabled();await expect(choices).toBeVisible();
+    }
     await expect(guide.locator('#board-nav button')).toHaveCount(2);
     await expect(speech).toBeVisible();
     await expect(speech).toContainText('Every real square');
+    await expect(entries).toHaveCount(1);
     await expect(board).not.toContainText('Welcome');
     await expect(board.locator('.katex').first()).toBeVisible();
     const display=board.locator('.rendered-equation').first();
     await expect.poll(()=>display.evaluate(node=>node.parentElement.dataset.fadeRight)).toBe('true');
+    if(browserType===chromium){
+      const cdp=await context.newCDPSession(page),box=await display.boundingBox();
+      const rotated=device.viewport.height>device.viewport.width,cx=box.x+box.width/2,cy=box.y+box.height/2;
+      const points=distance=>[{x:cx+(rotated?0:distance),y:cy+(rotated?distance:0),id:1}];
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(50)});
+      for(const distance of [30,10,-10,-30,-50])await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points(distance)});
+      await new Promise(resolve=>setTimeout(resolve,160)); // Release a stationary finger rather than fling.
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await expect.poll(()=>display.evaluate(node=>node.scrollLeft)).toBeGreaterThan(20);
+      assert.equal(await scrollTop(),0,'a swipe along the formula leaves the board in place');
+      await cdp.detach();
+    }
     await display.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
     await expect.poll(()=>display.evaluate(node=>[node.parentElement.dataset.fadeLeft,node.parentElement.dataset.fadeRight])).toEqual(['true','false']);
     await expect(choices).toBeHidden();
@@ -164,6 +194,7 @@ async function check(browserType, device) {
     await expect(back).toBeEnabled();await expect(forward).toBeDisabled();
     await expect(speech).toBeHidden();
     await expect(board).toHaveText(firstBoard);
+    assert(await display.evaluate(node=>node.scrollLeft>0),'the formula keeps its own reading position');
     await input.fill('A draft while reviewing the explanation');
     await back.tap();
     await expect(back).toBeDisabled();await expect(speech).toHaveText(firstSpeech);await expect(speech).toBeVisible();
@@ -200,6 +231,8 @@ async function check(browserType, device) {
     await expect(speech).toBeVisible();
     await expect(speech).toHaveText('The same sign rule applies to this term.');
     await expect(choices).toBeHidden();
+    await expect(entries).toHaveCount(1);
+    await expect(entries.first()).toHaveText(firstBoard);
     const secondBoard=await board.textContent(),secondSpeech=await speech.textContent();
     const afterAnswerRevision=await revision();
     await back.tap();
@@ -222,6 +255,102 @@ async function check(browserType, device) {
     await forward.tap();await expect(forward).toBeDisabled();
     await expect(input).toHaveValue('');
     await back.tap();await expect(speech).toBeVisible();
+    stage = 'Read and scroll the growing mathematical board';
+    for(let term=3;term<=5;term++){
+      await forward.tap();
+      await input.fill('Explain term '+term);
+      await guide.locator('#send-message').tap();
+      await expect(speech).toBeVisible();await expect(speech).toHaveText('Look at term '+term+' in the displayed sum.');
+      await expect(entries).toHaveCount(1);await expect(board).toHaveText(firstBoard);
+      assert(await display.evaluate(node=>node.scrollLeft>0),'a new round on the same expression preserves its horizontal position');
+    }
+    for(let count=2;count<=8;count++){
+      await forward.tap();
+      await input.fill('Consider another real input, '+count+'.');
+      await guide.locator('#send-message').tap();
+      await expect(entries).toHaveCount(count);
+      await expect(speech).toBeVisible();
+    }
+    const originalEntries=await entries.allTextContents();
+    assert.equal(new Set(originalEntries).size,8);
+    assert.equal(originalEntries[0],firstBoard);
+    assert.equal(originalEntries[0],secondBoard);
+    const scrolled=await scrollTop();
+    assert(scrolled>50,'new writing comes into view after the board fills');
+    assert(await entries.last().evaluate(entry=>{
+      const view=entry.closest('#messages');
+      return entry.offsetTop>=view.scrollTop-2 && entry.offsetTop+entry.offsetHeight<=view.scrollTop+view.clientHeight+2;
+    }));
+    const fullRevision=await revision();
+    if(browserType===chromium){
+      // Swipe down along the board's local Y axis even when the whole phone layout is rotated.
+      const cdp=await context.newCDPSession(page);
+      const box=await paper.boundingBox(),rotated=device.viewport.height>device.viewport.width;
+      const cx=box.x+box.width/2,cy=box.y+box.height/2;
+      const points=distance=>[{x:cx-(rotated?distance:0),y:cy+(rotated?0:distance),id:1}];
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:points(-50)});
+      if(!rotated)await paper.evaluate(node=>{
+        window.boardSwipeEnded=false;
+        node.addEventListener('scrollend',()=>{window.boardSwipeEnded=true;},{once:true});
+      });
+      for(const distance of [-30,-10,10,30,50])await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:points(distance)});
+      await new Promise(resolve=>setTimeout(resolve,160));
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+      await expect.poll(scrollTop).toBeLessThan(scrolled-20);
+      if(!rotated)await expect.poll(()=>page.evaluate(()=>window.boardSwipeEnded)).toBe(true);
+      await cdp.detach();
+    }else{
+      await paper.focus();await page.keyboard.press('Home');
+      await expect.poll(scrollTop).toBeLessThan(scrolled-20);
+    }
+    await expect.poll(async()=>{
+      const previous=await scrollTop();
+      await new Promise(resolve=>setTimeout(resolve,120));
+      return Math.abs(await scrollTop()-previous);
+    }).toBeLessThan(1);
+    await paper.evaluate(node=>{node.scrollTop=45;});
+    const reading=await scrollTop();
+    await forward.tap();await expect(choices).toBeVisible();
+    assert.equal(await scrollTop(),reading);
+    assert.deepEqual(await entries.allTextContents(),originalEntries);
+    await back.tap();await expect(speech).toBeVisible();
+    assert.equal(await scrollTop(),reading);
+    await paper.evaluate(node=>{node.scrollTop=0;});
+    await display.evaluate(node=>{node.scrollLeft=0;});
+    await expect.poll(()=>display.evaluate(node=>[node.parentElement.dataset.fadeLeft,node.parentElement.dataset.fadeRight])).toEqual(['false','true']);
+    await display.evaluate(node=>{node.scrollLeft=node.scrollWidth;});
+    await expect.poll(()=>display.evaluate(node=>[node.parentElement.dataset.fadeLeft,node.parentElement.dataset.fadeRight])).toEqual(['true','false']);
+    assert.equal(await scrollTop(),0);
+    assert.equal(await revision(),fullRevision);
+    await back.tap();await expect(entries).toHaveCount(7);
+    assert.deepEqual(await entries.allTextContents(),originalEntries.slice(0,7));
+    await forward.tap();await expect(entries).toHaveCount(8);
+    assert.deepEqual(await entries.allTextContents(),originalEntries);
+    stage='Erase a side item at its recorded screen';
+    assert.equal(await board.evaluate(node=>node.tagName),'UL');
+    assert.equal(await board.locator(':scope > li').count(),8);
+    const side=board.locator('.board-entry[data-kind="side"]').first();
+    const sideText=await side.locator('.board-math').textContent();
+    const activeEntries=originalEntries.filter(text=>text!==sideText);
+    await expect(board.locator('[data-kind="main"] button')).toHaveCount(0);
+    await forward.tap();
+    const prevConfirm=await guide.locator('#board-confirm').textContent(),prevPredict=await guide.locator('#board-predict').textContent();
+    await side.locator('.board-math').tap();
+    await expect(board.getByRole('button',{name:'Erase',exact:true})).toBeVisible();
+    await board.getByRole('button',{name:'Erase',exact:true}).tap();
+    await expect(entries).toHaveCount(7);
+    assert.deepEqual(await entries.allTextContents(),activeEntries);
+    await expect(guide.locator('#board-confirm')).toHaveText(prevConfirm);await expect(guide.locator('#board-predict')).toHaveText(prevPredict);
+    await back.tap();await expect(entries).toHaveCount(8);await expect(speech).toBeVisible();
+    assert.deepEqual(await entries.allTextContents(),originalEntries);
+    await expect(side.locator('.board-pick')).toBeHidden();
+    await forward.tap();await expect(entries).toHaveCount(7);
+    await paper.evaluate(node=>{node.scrollTop=52;});
+    const sharedReading=await scrollTop();
+    await input.fill('Explain the last relation again.');await guide.locator('#send-message').tap();
+    await expect(speech).toBeVisible();await expect(entries).toHaveCount(7);
+    assert.equal(await scrollTop(),sharedReading,'another round on the same writing keeps its vertical position');
+    assert.deepEqual(await entries.allTextContents(),activeEntries);
     stage = 'Restore a Chat draft after a map visit';
     await guide.locator('#mobile-chat').tap();
     await expect(guide).toHaveAttribute('data-panel','chat');
@@ -240,6 +369,9 @@ async function check(browserType, device) {
     await house.tap();
     await expect(keys).toBeHidden();
     await expect(guide).toHaveAttribute('data-panel','guide');
+    await expect(entries).toHaveCount(7);
+    assert.deepEqual(await entries.allTextContents(),activeEntries);
+    assert(await scrollTop()>0,'reload opens the latest board entry');
     await guide.locator('#mobile-chat').tap();
     await expect(guide.locator('#chat-input')).toHaveValue('');
     stage = 'Read a text Chat reply to a drawing request';
@@ -272,6 +404,7 @@ async function check(browserType, device) {
     await second.tap();
     await expect(speech).toBeVisible();
     await expect(speech).toContainText('Every real square');
+    await expect(entries).toHaveCount(1);
     const citedBoard=await board.textContent(),citedSpeech=await speech.textContent();
     await forward.tap();await guide.locator('#board-confirm').tap();
     await expect(guide.locator('#round-back')).toBeEnabled();
@@ -292,17 +425,28 @@ async function check(browserType, device) {
     for(let i=0;i<6;i++)await page.keyboard.press('-');
     await house.tap();await house.tap();
     await guide.locator('#mobile-guide').tap();
-    await back.tap();await expect(choices).toBeVisible();
+    await firstResponses();
+    await expect(choices).toBeVisible();
     rejectPrediction=true;
     await guide.locator('#board-predict').tap();
     await expect(guide.locator('#level-error')).toBeVisible();
     await expect(progress).toHaveText(/^1\s*\//);
     await expect(board).toHaveText(firstBoard);
+    await latestResponses();
+    assert.deepEqual(await entries.allTextContents(),activeEntries);
+    await firstResponses();
     rejectPrediction=false;
     await guide.locator('#board-predict').tap();
     await expect(speech).toBeVisible();
     await expect(speech).toHaveText('Changing the real input cannot make its square negative.');
+    await expect(entries).toHaveCount(2);
+    await expect(entries.first()).toHaveText(firstBoard);
+    assert(!originalEntries.includes(await entries.last().textContent()),'only the new route remains');
     await expect(progress).toHaveText(/^0\s*\//);
+    await firstResponses();
+    await input.fill('Use just the formula on the board.');await guide.locator('#send-message').tap();
+    await expect(speech).toBeVisible();await expect(speech).toHaveText('Use the expression already shown.');
+    await expect(entries).toHaveCount(1);await expect(board).toHaveText(firstBoard);
     await expect(choices).toBeHidden();
     await forward.tap();
     await guide.locator('#board-confirm').tap();
@@ -320,6 +464,7 @@ async function check(browserType, device) {
     await page.locator('#confirm-restart').tap();
     await expect(speech).toBeVisible();
     await expect(speech).toContainText('Every real square');
+    await expect(entries).toHaveCount(1);
     await expect(progress).toHaveText(/^0\s*\//);
     await expect(page.locator('.level-node')).toHaveCount(1);
     assert.equal(requests.verification, 1);
