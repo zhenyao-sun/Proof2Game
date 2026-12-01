@@ -118,9 +118,12 @@ if hashlib.sha256(data).hexdigest() != sys.argv[2]:
 packet = json.loads(data)
 """
 
-READ_CHUNK = r"""import sys
+READ_CHUNK = r"""import pathlib, sys
+bound_cli = len(sys.argv) == 2 and 'PACKET_SHA256' in globals()
+if bound_cli:
+    sys.argv[1:1] = [str(pathlib.Path(__file__).with_name('gate.json')), PACKET_SHA256]
 if len(sys.argv) != 4:
-    raise SystemExit('usage: read_packet.py PACKET SHA256 OFFSET (keep the exact packet SHA256; change only OFFSET)')
+    raise SystemExit('usage: read_packet.py OFFSET or read_packet.py PACKET SHA256 OFFSET (keep the exact packet SHA256; change only OFFSET)')
 """ + VERIFY_PACKET + r"""
 import shlex
 def fields(value, names=()):
@@ -141,14 +144,18 @@ if not 0 <= start < len(text):
     raise SystemExit('invalid review packet offset')
 end = min(start + 4000, len(text))
 if end < len(text):
-    command = shlex.join(['python3', str(pathlib.Path(sys.argv[1]).with_name('read_packet.py')), sys.argv[1], sys.argv[2], str(end)])
+    reader = ['python3', str(pathlib.Path(sys.argv[1]).with_name('read_packet.py'))]
+    arguments = [str(end)] if bound_cli else [sys.argv[1], sys.argv[2], str(end)]
+    command = shlex.join([*reader, *arguments])
     print('After reading this chunk, run the next command literally:', file=sys.stderr)
     print(command, file=sys.stderr)
 print(f'packet characters [{start},{end}) of {len(text)}')
 print(text[start:end], end='')
 """
 
-FORMAT_RECEIPT = r"""import sys
+FORMAT_RECEIPT = r"""import pathlib, sys
+if len(sys.argv) == 1 and 'PACKET_SHA256' in globals():
+    sys.argv.extend([str(pathlib.Path(__file__).with_name('gate.json')), PACKET_SHA256])
 if len(sys.argv) != 3:
     raise SystemExit('usage: save_receipt.py PACKET SHA256 (verdict JSON on stdin)')
 """ + VERIFY_PACKET + r"""
@@ -384,11 +391,12 @@ def worker_prompt(packet, path, packet_sha256):
                 "requires it, including use through an external interface). Use theorem_uses:[] if "
                 "there are none. A reference mentioned only for comparison, background or attribution is not a theorem use."
             )
-    command = shlex.join(["python3", str(path.with_name("read_packet.py")), str(path), packet_sha256, "0"])
-    format_receipt = shlex.join(["python3", str(path.with_name("save_receipt.py")), str(path), packet_sha256])
+    command = shlex.join(["python3", str(path.with_name("read_packet.py")), "0"])
+    format_receipt = shlex.join(["python3", str(path.with_name("save_receipt.py"))])
     lines.extend([
         "Run the next command literally to read the decoded packet fields; use the supplied detached helper, not reconstructed code. After reading each partial chunk, "
-        "run the full next command printed by the helper on stderr until the packet is complete. Do not manually retype or change the packet path or SHA-256 argument. "
+        "run the full next command printed by the helper on stderr until the packet is complete. "
+        f"The helpers already carry the expected packet SHA-256 ({packet_sha256}). "
         "If packet verification fails or required packet input is missing from delivery, tell the coordinator separately "
         "and withhold a verdict.",
         command,
@@ -420,7 +428,7 @@ def detach(main, packet):
     # Ship only standalone transport helpers, never the coordinator or manuscript.
     for filename, script in (("read_packet.py", READ_CHUNK), ("save_receipt.py", FORMAT_RECEIPT)):
         helper = path.with_name(filename)
-        helper.write_text(script, encoding="utf-8")
+        helper.write_text(f"PACKET_SHA256 = {packet_sha256!r}\n{script}", encoding="utf-8")
         helper.chmod(0o400)
     return {"path": str(path), "sha256": packet_sha256, "message": worker_prompt(packet, path, packet_sha256)}
 

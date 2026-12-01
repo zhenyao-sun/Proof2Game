@@ -482,11 +482,11 @@ See \cite{fixture}, Proposition 1.
             for filename, exact in (("read_packet.py", review_dispatch.READ_CHUNK), ("save_receipt.py", review_dispatch.FORMAT_RECEIPT)):
                 helper = path.with_name(filename)
                 self.assertEqual(helper.stat().st_mode & 0o777, 0o400)
-                self.assertEqual(helper.read_text(encoding="utf-8"), exact)
+                self.assertEqual(helper.read_text(encoding="utf-8"), f"PACKET_SHA256 = {result['sha256']!r}\n{exact}")
                 self.assertNotIn(str(self.task), helper.read_text(encoding="utf-8"))
             commands = [shlex.split(line) for line in result["message"].splitlines() if line.startswith("python3 ")]
             self.assertEqual(len(commands), 2)
-            self.assertEqual(commands[0], ["python3", str(path.with_name("read_packet.py")), str(path), result["sha256"], "0"])
+            self.assertEqual(commands[0], ["python3", str(path.with_name("read_packet.py")), "0"])
             command = [sys.executable, *commands[0][1:]]
             read = subprocess.run(command, check=True, capture_output=True, text=True)
             self.assertIn(f"[token]\n{action['token']}\n", read.stdout)
@@ -542,11 +542,11 @@ See \cite{fixture}, Proposition 1.
             dispatched = review_dispatch.detach(self.main, packet)
         self.assertTrue(dispatched["message"].endswith("\n"))
         # The assignment is often read with another shell command such as pwd.
-        # That output cannot concatenate onto the packet hash.
+        # That output cannot concatenate onto the supplied command.
         rendered = dispatched["message"] + str(self.scratch) + "\n"
         command = shlex.split(rendered.splitlines()[-2])
         path = Path(dispatched["path"])
-        self.assertEqual(command, ["python3", str(path.with_name("save_receipt.py")), str(path), dispatched["sha256"]])
+        self.assertEqual(command, ["python3", str(path.with_name("save_receipt.py"))])
         command = [sys.executable, *command[1:]]
         verdict = {"verdict": "pass", "evidence": "Synthetic evidence α.", "sources": []}
         completed = subprocess.run(command, input=json.dumps(verdict),
@@ -559,7 +559,7 @@ See \cite{fixture}, Proposition 1.
                                     capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(result.stdout)
-        missing_digest = subprocess.run(command[:-1], input=json.dumps(verdict), capture_output=True, text=True)
+        missing_digest = subprocess.run([*command, str(path)], input=json.dumps(verdict), capture_output=True, text=True)
         self.assertNotEqual(missing_digest.returncode, 0)
         self.assertIn("PACKET SHA256", missing_digest.stderr)
         self.assertFalse(missing_digest.stdout)
@@ -583,7 +583,7 @@ See \cite{fixture}, Proposition 1.
         offset = 0
         chunks = []
         while True:
-            self.assertEqual(command, ["python3", str(path.with_name("read_packet.py")), str(path), dispatched["sha256"], str(offset)])
+            self.assertEqual(command, ["python3", str(path.with_name("read_packet.py")), str(offset)])
             result = subprocess.run(command, check=True, capture_output=True, text=True)
             header, body = result.stdout.split("\n", 1)
             self.assertTrue(header.startswith(f"packet characters [{offset},"))
@@ -596,6 +596,13 @@ See \cite{fixture}, Proposition 1.
             self.assertLess(len(chunks), 20)
         self.assertGreaterEqual(len(chunks), 3)
         self.assertIn("α" * 8200, "".join(chunks))
+        path.chmod(0o600)
+        path.write_bytes(path.read_bytes() + b" ")
+        rejected = subprocess.run([sys.executable, str(path.with_name("read_packet.py")), "0"],
+                                  capture_output=True, text=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("review packet SHA-256 mismatch", rejected.stderr)
+        self.assertFalse(rejected.stdout)
 
 
 if __name__ == "__main__":
