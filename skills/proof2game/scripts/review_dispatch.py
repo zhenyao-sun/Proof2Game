@@ -81,7 +81,8 @@ BY_COMPONENT = {
         "the formal result even without headings. Locate and quote the misplaced passage. Keep definitions, "
         "hypotheses, quantifiers and conclusions that belong in the result. A clean legacy body with only formal "
         "content can pass; do not require conversion just for its syntax. "
-        "Request only a precise excerpt if unsupplied preceding material is necessary for this judgment. "
+        "If adjacent_proof marks an omitted immediately preceding proof and its transition is indispensable, "
+        "request only the exact missing transition excerpt. Otherwise use the supplied preceding material. "
         "surrounding_heading names the enclosing section or proof node as internal context. "
         "statement_navigation describes this Statement. Use its kind, optional title, and proof location "
         "to judge the reader-visible navigation."
@@ -302,6 +303,12 @@ def worker_prompt(packet, path, packet_sha256):
     ]
     if gate == "expression" and kind != "proof":
         lines.append("Decide readability, formal boundaries and presentation at this gate, not mathematical correctness. A readable but potentially false formula or invalid mathematical inference belongs to the mathematics gate; do not return an expression nonpass solely for that. Locate a genuine presentation defect for a nonpass.")
+        if kind == "statement":
+            lines.append(
+                "When the reading transition and formal claim are clear, leave an undefined domain, normalization, "
+                "or parameter qualification to the self_contained gate. For an expression nonpass involving an "
+                "undefined term, locate the passage and explain how the missing orientation prevents reading it."
+            )
     if kind == "proof":
         lines.append(
             "Use the paired Statement's quantified variables and explicit hypotheses within their stated scope. "

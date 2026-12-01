@@ -171,7 +171,10 @@ class ReviewDispatchTest(unittest.TestCase):
         self.assertIn("A blank adjacent_prose field means no intervening prose is written", message)
         self.assertIn("Use the supplied preceding_component or preceding_proof_transition_excerpt", message)
         self.assertIn("Flag a missing transition only if the manuscript needs one", message)
-        self.assertIn("Request only a precise excerpt", message)
+        self.assertIn("If adjacent_proof marks an omitted immediately preceding proof", message)
+        self.assertIn("Otherwise use the supplied preceding material", message)
+        self.assertIn("parameter qualification to the self_contained gate", message)
+        self.assertIn("missing orientation prevents reading", message)
         self.assertEqual(packet["statement_layout"], {"mode": "explicit_result", "embedded_headings": []})
 
     def test_legacy_packet_reports_actual_layout_without_requiring_legacy_conversion(self):
