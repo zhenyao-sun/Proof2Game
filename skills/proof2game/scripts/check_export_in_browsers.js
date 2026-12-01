@@ -161,6 +161,26 @@ async function check(browserType, device) {
     const back=guide.locator('#round-back'),forward=guide.locator('#round-forward'),input=guide.locator('#chat-input');
     const revision=()=>page.evaluate(async()=>(await window.proof2gameBrowser.request('/api/game')).progress.revision);
     const scrollTop=()=>paper.evaluate(node=>node.scrollTop);
+    async function checkRoundLayout(responding){
+      const boxes=await page.evaluate(()=>{
+        const rotated=document.documentElement.dataset.rotated==='true';
+        function box(selector){
+          const r=document.querySelector(selector).getBoundingClientRect();
+          return rotated?{left:r.top,right:r.bottom,top:-r.right,bottom:-r.left}:{left:r.left,right:r.right,top:r.top,bottom:r.bottom};
+        }
+        return ['#round-back','.round-content','#round-forward','#board-confirm','#board-predict','#chat-form'].map(box);
+      });
+      const [left,center,right,confirm,predict,free]=boxes;
+      assert(left.right<=center.left+1 && right.left>=center.right-1,'arrows flank the active content');
+      for(const arrow of [left,right]){
+        assert(arrow.right-arrow.left>=43 && arrow.bottom-arrow.top>=43,'arrow has a full touch target');
+        assert(Math.abs(arrow.top+arrow.bottom-center.top-center.bottom)<=3,'arrows are centered vertically beside this screen');
+      }
+      if(responding){
+        assert(confirm.bottom<=predict.top+1 && predict.bottom<=free.top+1,'confirmation, predicted question and free input occupy three rows');
+        assert(Math.abs(confirm.left-predict.left)<2 && Math.abs(confirm.right-predict.right)<2 && Math.abs(free.left-confirm.left)<2);
+      }
+    }
     async function firstResponses(){
       for(let i=0;i<40&&!await back.isDisabled();i++)await back.tap();
       await expect(back).toBeDisabled();await forward.tap();await expect(choices).toBeVisible();
@@ -172,6 +192,7 @@ async function check(browserType, device) {
     await expect(guide.locator('#board-nav button')).toHaveCount(2);
     await expect(speech).toBeVisible();
     await expect(speech).toContainText('Every real square');
+    await checkRoundLayout(false);
     await expect(entries).toHaveCount(1);
     await expect(board).not.toContainText('Welcome');
     await expect(board.locator('.katex').first()).toBeVisible();
@@ -205,8 +226,14 @@ async function check(browserType, device) {
     await expect(back).toBeEnabled();await expect(forward).toBeDisabled();
     await expect(speech).toBeHidden();
     await expect(board).toHaveText(firstBoard);
+    await checkRoundLayout(true);
     assert(await display.evaluate(node=>node.scrollLeft>0),'the formula keeps its own reading position');
     await input.fill('A draft while reviewing the explanation');
+    await page.setViewportSize({width:device.viewport.width,height:device.viewport.height-105});
+    await expect(input).toBeInViewport({ratio:.995});await expect(guide.locator('#send-message')).toBeInViewport({ratio:.995});
+    await expect(back).toBeInViewport({ratio:.995});await expect(forward).toBeInViewport({ratio:.995});
+    await checkRoundLayout(true);
+    await page.setViewportSize(device.viewport);
     await back.tap();
     await expect(back).toBeDisabled();await expect(speech).toHaveText(firstSpeech);await expect(speech).toBeVisible();
     await forward.tap();

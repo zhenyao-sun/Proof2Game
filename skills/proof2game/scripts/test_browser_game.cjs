@@ -870,3 +870,39 @@ test('a short follow-up can reuse existing mathematics without a repair or a dup
   }
   assert.equal(calls.length,fields.length+1);
 });
+
+test('a truncated or blank opening uses a compact format retry and can recover from the actual bound source',async()=>{
+  const value=fixtureGame(),source='Throughout, the variables are real and inequalities use the usual order on the real numbers.';
+  value.levels[0].text=source;
+  const requests=[];
+  const f=await setup({game:value,fetcher:async(_url,init)=>{
+    const body=JSON.parse(init.body);requests.push(body);
+    if(requests.length===1)return Response.json({choices:[{finish_reason:'length',message:{content:'{ "board":'}}]});
+    if(requests.length===2)return finalResponse('   ');
+    return tutorReply({board:[],message:'A later hypothesis restricts just its own statement.'});
+  }});
+  const open=await f.act('start'),lesson=open.progress.levels.result,turn=lesson.messages[0];
+  assert.equal(turn.source_excerpt,true);assert.deepEqual(turn.board,main(source));assert.equal(turn.phase,'step');
+  assert.equal(lesson.understanding,undefined);assert.deepEqual(open.progress.completed,[]);
+  assert.equal(requests.length,2);assert.equal(requests[0].reasoning_effort,'medium');
+  assert.deepEqual(requests[1].thinking,{type:'disabled'});assert.equal(requests[1].tools,undefined);assert.equal(requests[1].max_tokens,4096);
+  assert(!JSON.stringify(requests[1].messages).includes('other_level_conversations'));
+  const next=await f.act('message',{message:'Please leave the board unchanged.'});
+  const genuine=next.progress.levels.result.messages.at(-1);
+  assert.equal(genuine.source_excerpt,undefined);assert.deepEqual(genuine.board,[]);assert.match(genuine.content,/later hypothesis/);
+  assert.equal((await f.engine.request('/api/save/export')).progress.levels.result.messages[0].source_excerpt,true);
+});
+
+test('a source fallback is limited to opening format failures and keeps a slightly long separated model reply',async()=>{
+  const value=fixtureGame();value.levels[0].text='All variables in this statement are real.';
+  const ordinary='The new restriction concerns only the variables used in this particular statement, so it changes the set of cases in which you may apply that statement while leaving the manuscript’s standing convention about real variables in force for the results that come afterwards.';
+  let calls=0;
+  const f=await setup({game:value,fetcher:async()=>{calls++;return tutorReply({board:main('We assume that all variables are real.'),message:ordinary});}});
+  const open=await f.act('start');assert.equal(calls,1);
+  assert.equal(open.progress.levels.result.messages[0].content,ordinary);assert.equal(open.progress.levels.result.messages[0].source_excerpt,undefined);
+  const unavailable=await setup({game:value,fetcher:async()=>new Response('',{status:503})});
+  await assert.rejects(unavailable.act('start'),/HTTP 503/);
+  assert.deepEqual((await unavailable.engine.request('/api/game')).progress.levels,{});
+  const invented=await setup({game:value,fetcher:async()=>tutorReply({understanding:{kind:'confirm',scope:'level',description:'Unfounded',quote:'yes',level_id:'result'}})});
+  await assert.rejects(invented.act('start'),/Confirmation/);assert.deepEqual((await invented.engine.request('/api/game')).progress.levels,{});
+});

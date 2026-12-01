@@ -441,20 +441,28 @@ body.board-game { margin:0; overflow:hidden; }
 .board-game .blackboard .prose-run { font:inherit; margin:0 0 .55em; }
 .board-game .blackboard .internal-reference, .board-game .blackboard a { color:#f8d995; }
 .board-game .blackboard .equation-frame, .board-game .blackboard .equation-scroll { background-color:transparent; color:inherit; }
-.board-game .guide-narration { flex:none; max-height:32%; overflow:auto; padding:8px max(20px,6%) 4px;
-  color:#2e4437; background:#f3f4eb; font:400 clamp(15px,3.2vmin,20px)/1.45 var(--sans); }
+.board-game .round-area { display:grid; grid-template-columns:44px minmax(0,1fr) 44px; grid-template-rows:minmax(0,auto);
+  flex:none; align-items:center; gap:clamp(5px,1.2vw,14px); max-height:65%; min-height:0; padding:4px max(8px,2%); }
+.board-game .board-nav { display:contents; }
+.board-game .board-nav button { grid-row:1; width:44px; height:44px; padding:2px; font-size:18px; }
+.board-game #round-back { grid-column:1; }
+.board-game #round-forward { grid-column:3; }
+.board-game .round-content { grid-area:1/2; min-height:0; min-width:0; max-height:100%; overflow:auto; }
+.board-game .guide-narration { padding:4px 0; color:#2e4437; font:400 clamp(15px,3.2vmin,20px)/1.45 var(--sans); }
 .board-game .guide-narration .prose-run { margin:0 auto; max-width:82ch; font:inherit; }
 .board-game .level-dialog:not([data-panel="guide"]) .guide-narration { display:none; }
-.board-game .board-nav { display:flex; align-items:center; justify-content:center; gap:8px; flex:none; padding:4px; }
-.board-game .board-nav button { min-width:44px; min-height:36px; padding:4px 12px; }
-.board-game .board-choices { display:flex; gap:8px; padding:0 max(12px,4%) 3px; flex:none; max-height:28%; overflow:auto; }
-.board-game .board-choices button { flex:1; max-width:100%; min-width:0; height:auto; min-height:38px; border-radius:7px;
-  padding:5px 12px; text-align:left; white-space:normal; overflow:auto; line-height:1.3; font-size:15px; }
+.board-game .board-choices { display:flex; flex-direction:column; gap:4px; }
+.board-game .board-choices button { display:block; width:100%; min-height:36px; min-width:0; border-radius:7px;
+  padding:5px 10px; text-align:left; white-space:normal; line-height:1.3; font-size:15px; }
 .board-game .board-choices .prose-run { margin:0; }
 .board-game [data-panel="chat"] .board-nav, .board-game [data-panel="chat"] .board-choices,
 .board-game [data-panel="guide"]:not([data-expanded="true"]) #chat-form { display:none; }
+.board-game [data-panel="chat"] .round-area { display:block; padding:0; }
+.board-game [data-panel="chat"] .round-content { max-height:none; }
 .board-game [data-panel="guide"][data-expanded="true"] #chat-form, .board-game [data-panel="chat"] #chat-form {
-  display:block; flex:none; padding:3px max(12px,4%) 5px; margin:0; }
+  display:block; position:sticky; bottom:0; padding:4px 0 0; margin:0; }
+.board-game [data-panel="chat"] #chat-form { padding:3px max(12px,4%) 5px; }
+.board-game [data-panel="guide"]:has(#chat-input:focus) .round-area { max-height:calc(100% - 24px); }
 .board-game .composer { align-items:center; padding:2px 6px; gap:4px; min-height:38px; }
 .board-game .composer textarea { min-height:32px; max-height:60px; padding:5px; font-size:16px; }
 .board-game .composer .send-button { position:static; display:inline-flex; flex:0 0 auto; align-items:center; justify-content:center;

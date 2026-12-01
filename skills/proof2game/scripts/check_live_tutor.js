@@ -102,12 +102,13 @@ async function main() {
     const result=restored || await page.evaluate(async()=>({verified:window.proof2gameBrowser.connection().authenticated,
       save:await window.proof2gameBrowser.request('/api/save/export')}));
     const lesson=result.save.progress.levels[game.levels[0].id];
-    if (!result.verified || lesson?.messages.filter(m=>m.role==='assistant'&&Array.isArray(m.board)&&m.content?.trim()).length<3 ||
+    const turns=lesson?.messages.filter(m=>m.role==='assistant'&&Array.isArray(m.board)&&m.content?.trim())||[];
+    if (!result.verified || turns.length<3 || turns.slice(1).some(m=>m.source_excerpt) ||
         !lesson?.messages.some(m=>m.board?.some(item=>['main','side'].includes(item.kind)&&item.math.trim())) ||
         !lesson.chat?.messages.some(m=>m.role==='assistant') || JSON.stringify(result.save).includes(key) ||
         credentialLeak || !checks.verification || !checks.guide || !checks.chat || !statuses.includes(200)) throw new Error();
     console.log(JSON.stringify({browser:'WebKit',version:browser.version(),origin:'loopback',provider:'api.deepseek.com',
-      model:game.model,requests:checks,restored:true,credentialChecks:'passed'}));
+      model:game.model,opening:turns[0].source_excerpt?'manuscript excerpt':'generated',requests:checks,restored:true,credentialChecks:'passed'}));
   } catch {
     // Playwright diagnostics may include form input. Report only the stage and HTTP status codes.
     throw new Error('Local live check failed during '+stage+' (provider HTTP '+statuses.join(',')+').');
