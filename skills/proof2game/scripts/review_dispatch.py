@@ -160,7 +160,7 @@ if len(sys.argv) == 1 and 'PACKET_SHA256' in globals():
 if len(sys.argv) != 3:
     raise SystemExit('usage: save_receipt.py PACKET SHA256 (verdict JSON on stdin)')
 """ + VERIFY_PACKET + r"""
-import os, tempfile, fcntl
+import os, tempfile, fcntl, shlex
 binding = {key: packet[key] for key in ('token', 'snapshot_digest', 'component', 'gate')}
 binding['packet_sha256'] = sys.argv[2]
 verdict = json.load(sys.stdin)
@@ -171,6 +171,20 @@ if not isinstance(verdict.get('evidence'), str) or not verdict['evidence'].strip
 # Mirror the ledger's gate-specific field ownership before making a receipt immutable.
 gate = packet['gate']
 result = verdict.get('verdict')
+if result not in ('pass', 'nonpass', 'waiting-source'):
+    raise SystemExit('verdict must be pass, nonpass, or waiting-source')
+if result == 'waiting-source':
+    if gate not in ('sources', 'reuse'):
+        raise SystemExit('only sources and reuse gates can return waiting-source')
+    if not isinstance(verdict.get('required'), bool):
+        raise SystemExit('waiting-source requires a boolean required field')
+    if not isinstance(verdict.get('source'), str) or not verdict['source'].strip():
+        raise SystemExit('waiting-source requires a nonempty source')
+if result in ('nonpass', 'waiting-source'):
+    if not isinstance(verdict.get('location'), str) or not verdict['location'].strip():
+        raise SystemExit(f'{result} requires a nonempty location')
+if result == 'nonpass' and (not isinstance(verdict.get('issue'), str) or not verdict['issue'].strip()):
+    raise SystemExit('nonpass requires a nonempty issue')
 if result in ('pass', 'nonpass'):
     if 'sources' in verdict and gate not in ('sources', 'reuse'):
         raise SystemExit('sources belong to the sources and reuse gates only')
@@ -255,6 +269,8 @@ with receipt_path.with_name('.receipt.lock').open('a+b') as lock:
             finally:
                 pending_path.unlink()
 print('Saved receipt: ' + str(receipt_path), file=sys.stderr)
+print('Validate with: ' + shlex.join(['python3', '-m', 'json.tool', str(receipt_path)]), file=sys.stderr)
+print(f'Return this link: [receipt.json](<{receipt_path.absolute()}>)', file=sys.stderr)
 print(output)
 """
 
@@ -410,7 +426,7 @@ def worker_prompt(packet, path, packet_sha256):
         "Write one JSON object containing verdict, a nonempty English evidence string, and any gate-specific fields. "
         "Use pass for no substantive defect or nonpass for a defect. "
         "For nonpass, include issue and location as separate nonempty top-level strings. "
-        "Pass this object on stdin to the next command, running the supplied detached helper literally. The command saves exact binder JSON beside the packet and prints the specific saved receipt path on stderr. The first valid receipt.json is immutable; a different valid correction gets a content-addressed receipt.<sha256>.json. Validate the printed path with python3 -m json.tool and link that exact file in FINAL. Never redirect stdout to a receipt or manually write or modify one. If a gate has already been accepted, report any later finding separately to the coordinator; never silently supersede the accepted gate. The command verifies the packet "
+        "Pass this object on stdin to the next command, running the supplied detached helper literally. The command saves exact binder JSON beside the packet and prints the saved receipt path, its validation command, and its Markdown link on stderr. The first valid receipt.json is immutable; a different valid correction gets a content-addressed receipt.<sha256>.json. Run the printed validation command, then copy the printed link into FINAL without changing its path. Never redirect stdout to a receipt or manually write or modify one. If a gate has already been accepted, report any later finding separately to the coordinator; never silently supersede the accepted gate. The command verifies the packet "
         "and adds the token, snapshot_digest, component, gate and packet_sha256. "
         "Run the binder now; it requires no prior host binding. The coordinator independently binds the actual "
         "host session before accepting the saved receipt into the ledger.",

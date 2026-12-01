@@ -248,6 +248,10 @@ class ReviewDispatchTest(unittest.TestCase):
         variant = dest.with_name("receipt." + hashlib.sha256(rerun.stdout.encode()).hexdigest() + ".json")
         self.assertEqual(variant.read_text(), rerun.stdout)
         self.assertIn(str(variant), rerun.stderr)
+        self.assertIn(f"Return this link: [receipt.json](<{variant}>)", rerun.stderr)
+        validate = next(line.removeprefix("Validate with: ") for line in rerun.stderr.splitlines()
+                        if line.startswith("Validate with: "))
+        self.assertEqual(shlex.split(validate), ["python3", "-m", "json.tool", str(variant)])
         self.assertEqual(dest.stat().st_mode & 0o777, 0o400)
         self.assertEqual(variant.stat().st_mode & 0o777, 0o400)
         repeated = subprocess.run(cmd, input=json.dumps({**verdict, "evidence": "Corrected evidence"}),
@@ -264,10 +268,17 @@ class ReviewDispatchTest(unittest.TestCase):
         path.write_bytes(raw)
         digest = hashlib.sha256(raw).hexdigest()
         cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), digest]
-        for invalid in ({}, {"evidence": " "}, {"evidence": {"details": "synthetic"}}):
+        for invalid, message in (
+                ({}, "top-level evidence"),
+                ({"evidence": " "}, "top-level evidence"),
+                ({"evidence": {"details": "synthetic"}}, "top-level evidence"),
+                ({"verdict": "invalid", "evidence": "Synthetic"}, "verdict must be"),
+                ({"verdict": "nonpass", "evidence": "Synthetic", "location": "§1"}, "nonempty issue"),
+                ({"verdict": "nonpass", "evidence": "Synthetic", "issue": "Synthetic"}, "nonempty location"),
+                ({"verdict": "waiting-source", "evidence": "Synthetic"}, "only sources and reuse")):
             bad = subprocess.run(cmd, input=json.dumps({"verdict": "pass", **invalid}), text=True, capture_output=True)
             self.assertNotEqual(bad.returncode, 0)
-            self.assertIn("top-level evidence", bad.stderr)
+            self.assertIn(message, bad.stderr)
             self.assertFalse(path.with_name("receipt.json").exists())
         good = subprocess.run(cmd, input=json.dumps({"verdict": "pass", "evidence": "Synthetic check"}),
                               text=True, capture_output=True, check=True)
@@ -332,7 +343,8 @@ class ReviewDispatchTest(unittest.TestCase):
                 raw = review_dispatch.packet_bytes(packet)
                 path.write_bytes(raw)
                 cmd = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), hashlib.sha256(raw).hexdigest()]
-                result = subprocess.run(cmd, input=json.dumps({"verdict": verdict, "evidence": "Synthetic", **fields}),
+                result = subprocess.run(cmd, input=json.dumps({"verdict": verdict, "evidence": "Synthetic",
+                                                               "issue": "Synthetic", "location": "§1", **fields}),
                                         text=True, capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(message, result.stderr)
