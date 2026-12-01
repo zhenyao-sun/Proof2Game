@@ -387,6 +387,8 @@ class ReviewDispatchTest(unittest.TestCase):
                 self.assertIn("requires a source wait", message)
                 self.assertIn("omit it if unknown", message)
                 self.assertIn("Identify the missing external work and its use in evidence", message)
+                self.assertIn("versioned project reference ID from references/<id>/source.json", message)
+                self.assertIn("source (stable project work key)", message)
                 self.assertIn('{"Theorem 2": [8], "Lemma 3": [9, 10]}', message)
                 if gate == "sources":
                     self.assertIn("Manuscript-local references do not require an external PDF", message)

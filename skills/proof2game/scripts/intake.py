@@ -466,7 +466,13 @@ def verify_citations(project, request):
     for row in entries:
         ref_id = require_text(row, "id")
         record = record_path(project, "reference", ref_id)
-        value = checked_record(project, "reference", ref_id)
+        try:
+            value = checked_record(project, "reference", ref_id)
+        except FileNotFoundError as exc:
+            raise ValueError(
+                f"Unknown project reference ID {ref_id!r}. Use the exact registered publication's "
+                "versioned ID from references/<id>/source.json."
+            ) from exc
         if cutoff and not published_by(value["public_date"], cutoff):
             raise ValueError(f"{ref_id} was published after the target version cutoff ({cutoff}) "
                              "or its recorded date does not establish eligibility.")

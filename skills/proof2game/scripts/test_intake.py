@@ -281,6 +281,10 @@ class IntakeTest(unittest.TestCase):
                 {**bound, "cited_locations_physical_pages": {"Equation": [3]}},
             ]})
 
+    def test_citation_reports_unregistered_reference_id(self):
+        with self.assertRaisesRegex(ValueError, "Unknown project reference ID 'study'.*versioned ID"):
+            intake.verify_citations(self.project, {"sources": [{"id": "study"}]})
+
     def test_existing_target_id_rejects_changed_source_url(self):
         first = self.target()
         request = {"id": first["id"], "input": str(self.project / "note.md"), "project_type": "public",

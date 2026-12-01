@@ -366,6 +366,8 @@ def worker_prompt(packet, path, packet_sha256):
         lines.append(
             "For pass, include sources as an array of objects with id, sha256, and locators mapping result locations "
             'to arrays of integer physical PDF page numbers, e.g. {"Theorem 2": [8], "Lemma 3": [9, 10]}. '
+            "Use the verified publication's versioned project reference ID from references/<id>/source.json for id. "
+            "For example, a work key study may have an exact reference ID study-v2. "
             "Include a resolved required source with its bound ID and SHA-256. "
             "Use an empty array when no external source was used at this gate."
         )
@@ -377,8 +379,9 @@ def worker_prompt(packet, path, packet_sha256):
         if gate == "sources":
             lines.append(
                 "On pass also list theorem_uses, one object per actual external theorem required by the component. "
-                "Each object has id, sha256, and locator copied literally from the matching sources.locators key (including all punctuation), plus fields named statement "
-                "and use (where the script requires it, including use through an external interface). Use theorem_uses:[] if "
+                "Copy id and sha256 from the matching sources entry. Copy locator from the exact corresponding "
+                "key of its locators object, including all punctuation. Add statement and use (where the script "
+                "requires it, including use through an external interface). Use theorem_uses:[] if "
                 "there are none. A reference mentioned only for comparison, background or attribution is not a theorem use."
             )
     command = shlex.join(["python3", str(path.with_name("read_packet.py")), str(path), packet_sha256, "0"])
