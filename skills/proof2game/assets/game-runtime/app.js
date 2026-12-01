@@ -151,12 +151,12 @@
   };
   Object.assign(en,{ask:'Ask',retryPassage:'Retry next passage',retry:'Retry',confirmStep:'Do you understand this passage?',confirmLevel:'Do you understand this level?',thinkTopic:'Thinking about'});
   Object.assign(zh,{ask:'提问',retryPassage:'重试下一段',retry:'重试',confirmStep:'你理解这一段了吗？',confirmLevel:'你理解这一关了吗？',thinkTopic:'正在梳理'});
-  Object.assign(en,{original:'Original',referenceHistory:'Reference navigation',referenceBack:'Previous reference view',referenceForward:'Next reference view',rounds:'Guide history',previousRound:'Previous board',nextRound:'Next board',
-    respond:'Respond',hideResponses:'Hide responses',restart:'Restart level',cancel:'Cancel',sendShort:'Send',
+  Object.assign(en,{original:'Original',referenceHistory:'Reference navigation',referenceBack:'Previous reference view',referenceForward:'Next reference view',rounds:'Guide history',guideBack:'Back one Guide screen',guideForward:'Forward one Guide screen',
+    restart:'Restart level',cancel:'Cancel',sendShort:'Send',
     restartImpact:'Return to the opening of this level? All learning since you first entered it, including progress in other levels, will be reset. Your manual saves are kept.',
     unsupportedSave:'This save format is unsupported. Your current progress and the source save are preserved.',invalidSave:'This save contains invalid learning history.'});
-  Object.assign(zh,{original:'原文',referenceHistory:'引用导航',referenceBack:'返回引用来源',referenceForward:'前往被引位置',rounds:'讲解历史',previousRound:'上一轮讲解',nextRound:'下一轮讲解',
-    respond:'展开回应',hideResponses:'收起回应',restart:'重新开始',cancel:'取消',sendShort:'发送',
+  Object.assign(zh,{original:'原文',referenceHistory:'引用导航',referenceBack:'返回引用来源',referenceForward:'前往被引位置',rounds:'讲解历史',guideBack:'引导后退一页',guideForward:'引导前进一页',
+    restart:'重新开始',cancel:'取消',sendShort:'发送',
     restartImpact:'回到本关开场？首次进入本关以后的学习记录将重置，包括其他关卡的对话、通关和解锁。独立手动存档会保留。',
     unsupportedSave:'不支持此存档格式，当前进度及源存档均已保留。',invalidSave:'存档中的学习记录无效。'});
   function language(){return state?.game?.chinese&&state.progress.language==='中文'?'中文':'English';}
@@ -746,6 +746,7 @@
     const history = window.history.state?.referenceNav;
     $('mobile-back').disabled = (busy&&!boardGame) || saveBusy || !history?.depth;
     $('mobile-forward').disabled = (busy&&!boardGame) || saveBusy || !history?.forward;
+    if(boardGame)$('mobile-back').parentElement.hidden=!history?.depth&&!history?.forward;
   }
   function renderLevelHeading(level){
     const title = $('level-title');
@@ -846,18 +847,27 @@
       view={index:rounds.at(-1)??-1,expanded:false};
       boardViews.set(id,view);
     }
-    return {rounds,view,message:messages[view.index]};
+    // Each recorded round occupies two adjacent screens: the explanation, then its responses.
+    const position=rounds.indexOf(view.index);
+    const screen=position<0?-1:2*position+Number(view.expanded);
+    return {rounds,view,screen,message:messages[view.index]};
   }
-  function moveBoard(index){
+  function moveBoard(index,expanded=false){
     const {view,rounds}=activeBoard();
     if(!rounds.includes(index))return;
-    view.index=index;view.expanded=false;
+    const changedBoard=view.index!==index;
+    view.index=index;view.expanded=expanded;
     renderLevel();
-    $('messages').scrollTop=0;
+    if(changedBoard)$('messages').scrollTop=0;
+  }
+  function moveGuideScreen(direction){
+    const {rounds,screen}=activeBoard(),target=screen+direction;
+    if(target<0||target>=2*rounds.length)return;
+    moveBoard(rounds[Math.floor(target/2)],target%2===1);
   }
   function drawBoard(level){
-    const {view,rounds,message}=activeBoard();
-    const messages=$('messages'),position=rounds.indexOf(view.index);
+    const {view,rounds,message,screen}=activeBoard();
+    const messages=$('messages');
     if(message){
       const board=element('article','blackboard math-content');
       renderRich(board,message.board,{macroLevelId:level.id});
@@ -866,11 +876,8 @@
       renderRich($('board-confirm'),message.step_goal,{macroLevelId:level.id});
       renderRich($('board-predict'),message.predicted_question,{macroLevelId:level.id});
     }
-    $('round-back').disabled=position<=0;
-    $('round-forward').disabled=position<0||position===rounds.length-1;
-    $('replies-toggle').disabled=!message;
-    $('replies-toggle').textContent=t(view.expanded?'hideResponses':'respond');
-    $('replies-toggle').setAttribute('aria-expanded',String(view.expanded));
+    $('round-back').disabled=screen<=0;
+    $('round-forward').disabled=screen<0||screen===2*rounds.length-1;
     $('level-dialog').dataset.expanded=String(view.expanded);
     $('guide-narration').hidden=view.expanded||!message;
     $('board-choices').hidden=!view.expanded||!message;
@@ -1663,12 +1670,8 @@
   $('mode-chat').addEventListener('click',()=>switchMode('chat'));
   for(const id of ['language-map','language-level'])$(id).addEventListener('change',()=>switchLanguage($(id).value));
   if(boardGame){
-    for(const [id,direction] of [['round-back',-1],['round-forward',1]]){
-      $(id).addEventListener('click',()=>{
-        const {rounds,view}=activeBoard();moveBoard(rounds[rounds.indexOf(view.index)+direction]);
-      });
-    }
-    $('replies-toggle').addEventListener('click',()=>{const {view}=activeBoard();view.expanded=!view.expanded;renderLevel();});
+    $('round-back').addEventListener('click',()=>moveGuideScreen(-1));
+    $('round-forward').addEventListener('click',()=>moveGuideScreen(1));
     $('board-confirm').addEventListener('click',event=>{
       if(!event.target.closest('a'))answerBoard(activeBoard().message.phase==='goal_confirmation'?'complete':'understand');
     });

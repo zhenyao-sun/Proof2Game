@@ -35,7 +35,7 @@ The Summary opens with one sentence stating the paper’s main contribution. The
 ## What it's like to play
 
 - **Explore the proof village.** Follow the roads between convention stations, statement halls and proof workshops. Completed houses light up. Use **Continue learning** to find your next house, then tap it to enter.
-- **Work through one idea at a time.** Read the mathematics on the Guide blackboard and the short explanation beneath it, in English or Chinese. Open **Respond** below the board to confirm the specific point, choose the suggested question or write your own. Use the arrows to revisit earlier boards. Repeating a response reuses the saved explanation. Choosing another response replaces subsequent learning after the new board arrives.
+- **Work through one idea at a time.** Read the mathematics on the Guide blackboard and the short explanation beneath it, in English or Chinese. Press **→** to see the three responses. Confirm the point, choose the suggested question or write your own. Use **←** and **→** to revisit each explanation and its responses. Repeating a response reuses the saved explanation. Choosing another response replaces subsequent learning after the new board arrives.
 - **See the source.** Open **Original** to read the manuscript, follow its references, complete the level directly or restart from its opening. You can also complete the level at the Guide’s closing board. Regular chat is available for open-ended questions.
 - **Pick up where you left off.** Save a checkpoint in one click, restore the progress you had before a load or import, or download your conversations and progress to continue the same game on another device.
 

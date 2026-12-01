@@ -66,7 +66,8 @@ async function main() {
     const board = page.locator('.blackboard');
     const opening=await board.textContent(),speech=page.locator('#guide-narration');
     if (!opening.trim() || !(await speech.innerText()).trim()) throw new Error();
-    await page.locator('#replies-toggle').click();
+    await page.locator('#round-forward').click();
+    if(!await page.locator('#round-forward').isDisabled())throw new Error();
     if(await speech.isVisible()||await board.textContent()!==opening)throw new Error();
     for(const id of ['board-confirm','board-predict']) if (!(await page.locator('#'+id).innerText()).trim()) throw new Error();
     stage = 'receive text Chat response';
