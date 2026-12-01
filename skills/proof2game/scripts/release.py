@@ -60,7 +60,7 @@ def order(tag):
     return tuple(map(int, match.groups()))
 
 
-def verify(repo):
+def verify(repo, local_commit=None):
     repo = Path(repo).resolve()
     if Path(git("rev-parse", "--show-toplevel", cwd=repo)).resolve() != repo:
         raise ReleaseError("The release must be the root of its own Git checkout")
@@ -72,14 +72,25 @@ def verify(repo):
     tag = (repo / "VERSION").read_text(encoding="ascii").strip()
     order(tag)
     head = git("rev-parse", "--verify", "HEAD^{commit}", cwd=repo)
-    if git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}", cwd=repo) != head:
+    tagged_commit = git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}", cwd=repo)
+    if local_commit is None and head != tagged_commit:
         raise ReleaseError("The loaded commit does not match the release tag")
+    if local_commit is not None:
+        if local_commit != head:
+            raise ReleaseError("The loaded commit does not match the selected local commit")
+        try:
+            git("merge-base", "--is-ancestor", tagged_commit, head, cwd=repo)
+        except GitError as exc:
+            raise ReleaseError("The selected local commit does not descend from its release tag") from exc
     entry = repo / "skills/proof2game/SKILL.md"
     if tag == "v0.1.0" and not entry.is_file():
         entry = repo / "skills/mathgrove/SKILL.md"
     if not entry.is_file() or entry.resolve() != entry:
         raise ReleaseError("The release is missing its local skill entrypoint")
-    return {"tag": tag, "commit": head, "entrypoint": str(entry)}
+    installed = {"tag": tag, "commit": head, "entrypoint": str(entry)}
+    if head != tagged_commit:
+        installed["base_commit"] = tagged_commit
+    return installed
 
 
 def remote_tags():
@@ -108,7 +119,7 @@ def remote_tags():
 
 def advertised_update(installed, tags):
     tag = installed["tag"]
-    if tags.get(tag) != installed["commit"]:
+    if tags.get(tag) != installed.get("base_commit", installed["commit"]):
         raise ReleaseError("The installed release tag is missing upstream or its commit changed")
     newest = max(tags, key=order)
     if order(newest) > order(tag):
@@ -116,8 +127,8 @@ def advertised_update(installed, tags):
     return None
 
 
-def check(repo):
-    installed = verify(repo)
+def check(repo, local_commit=None):
+    installed = verify(repo, local_commit)
     try:
         candidate = advertised_update(installed, remote_tags())
     except Unreachable as exc:
@@ -127,8 +138,8 @@ def check(repo):
     return {"status": "current", "installed": installed}
 
 
-def apply(repo, tag, commit, cache=CACHE):
-    installed = verify(repo)
+def apply(repo, tag, commit, cache=CACHE, *, local_commit=None):
+    installed = verify(repo, local_commit)
     proposed = advertised_update(installed, remote_tags())
     if proposed != {"tag": tag, "commit": commit}:
         raise ReleaseError("The upstream candidate changed. Check again before asking for approval.")
@@ -158,9 +169,11 @@ def main():
     root = Path(__file__).resolve().parents[3]
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("verify")
-    sub.add_parser("check")
+    verify_parser = sub.add_parser("verify")
+    check_parser = sub.add_parser("check")
     update = sub.add_parser("apply")
+    for command in (verify_parser, check_parser, update):
+        command.add_argument("--local-commit", help="Exact previously selected local hotfix commit")
     update.add_argument("--tag", required=True)
     update.add_argument("--commit", required=True)
     args = parser.parse_args()
@@ -170,11 +183,11 @@ def main():
         if args.command == "apply":
             if not OID.fullmatch(args.commit):
                 raise ReleaseError("Invalid approved commit")
-            result = apply(root, args.tag, args.commit)
+            result = apply(root, args.tag, args.commit, local_commit=args.local_commit)
         elif args.command == "check":
-            result = check(root)
+            result = check(root, args.local_commit)
         else:
-            result = {"status": "verified", "installed": verify(root)}
+            result = {"status": "verified", "installed": verify(root, args.local_commit)}
     except (ReleaseError, OSError, UnicodeError) as exc:
         print(json.dumps({"status": "error", "reason": str(exc)}, ensure_ascii=False))
         return 1

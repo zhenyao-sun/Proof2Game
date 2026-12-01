@@ -6,6 +6,8 @@ Use macOS with ChatGPT Desktop/Codex and a real local checkout. At first use in 
 
 An installation made by the v0.1.0 updater may remain in its existing release cache and have its original Git remote. Use the canonical entrypoint returned by the verifier. Use the existing project task directory when resuming. The intake helper recognizes its original storage location.
 
+For a task already bound to an approved local hotfix, add `--local-commit SHA` to `check` and to `apply` if a published update is approved. Read the exact SHA from the ledger. The checker verifies the clean local commit and its tagged ancestor, compares that ancestor with upstream, and returns the actual local commit and entrypoint. A local commit supplied by the ledger does not approve any update.
+
 - `current`: continue.
 - `offline`: say what prevented checking and continue with the verified installed release. A first installation requires obtaining the package.
 - `needs-confirmation`: show the installed and proposed versions and pause for approval. On skip, keep the installed release. On approval, run `python3 scripts/release.py apply --tag TAG --commit SHA` using the exact approved pair. Verify the returned entrypoint and read it before any task mutation. A newer proposal requires its own approval. Use the ledger's [select-release operation](state.md#initialization-dispatch-and-completion) to bind the new release to an existing task at a supported boundary. Preserve the task's target edition, Goal, research data and the older installation. Save and report any compatibility failure.

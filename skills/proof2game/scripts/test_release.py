@@ -50,6 +50,22 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(release.ReleaseError, "commit changed"):
                 release.check(self.checkout)
 
+    def test_selected_local_commit_checks_the_published_base(self):
+        release.git("-c", "user.name=Example", "-c", "user.email=test@example.com",
+                    "commit", "--allow-empty", "-qm", "local hotfix", cwd=self.checkout)
+        local_commit = release.git("rev-parse", "HEAD", cwd=self.checkout)
+        candidate = "2" * 40
+        with patch.object(release, "remote_tags", return_value={"v0.1.0": self.commit, "v0.2.0": candidate}):
+            with self.assertRaisesRegex(release.ReleaseError, "release tag"):
+                release.check(self.checkout)
+            with self.assertRaisesRegex(release.ReleaseError, "selected local commit"):
+                release.check(self.checkout, self.commit)
+            result = release.check(self.checkout, local_commit)
+        self.assertEqual(result["status"], "needs-confirmation")
+        self.assertEqual(result["installed"]["commit"], local_commit)
+        self.assertEqual(result["installed"]["base_commit"], self.commit)
+        self.assertEqual(result["candidate"], {"tag": "v0.2.0", "commit": candidate})
+
     def test_edited_release_cannot_be_reused_offline(self):
         (self.checkout / "skills/proof2game/SKILL.md").write_text("local change", encoding="utf-8")
         with self.assertRaisesRegex(release.ReleaseError, "local changes"):
