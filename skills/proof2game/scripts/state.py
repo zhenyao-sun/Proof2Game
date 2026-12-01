@@ -1688,6 +1688,19 @@ def operation(task, state, request):
     elif op == "result":
         require(state["phase"] != "paused", "the task is paused")
         result(task, state, request)
+    elif op == "review-results":
+        require(state["phase"] != "paused", "the task is paused")
+        receipts = request.get("results")
+        require(isinstance(receipts, list) and receipts, "provide a nonempty list of Reviewer results")
+        tokens = set()
+        for receipt in receipts:
+            require(isinstance(receipt, dict), "each Reviewer result must be an object")
+            action = get_action(state, receipt, bound=True)
+            require(action["role"] == "reviewer" and action["token"] not in tokens,
+                    "a batch requires distinct current Reviewer actions")
+            tokens.add(action["token"])
+        for receipt in receipts:
+            result(task, state, {**receipt, "op": "result", "expected_revision": state["revision"]})
     elif op == "source-resolve":
         resolve_source(task, state, request)
     elif op == "replace":

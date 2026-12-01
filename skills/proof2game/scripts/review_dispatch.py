@@ -425,8 +425,7 @@ def detach(main, packet):
     return {"path": str(path), "sha256": packet_sha256, "message": worker_prompt(packet, path, packet_sha256)}
 
 
-def current_review(task, token):
-    status = state.transact(task, {"op": "status"})
+def review_packet(task, token, status):
     require(not status["stale"], "live script and ledger differ")
     action = next((item for item in status["actions"] if item["token"] == token), None)
     require(action is not None, "no current assignment matches this review token")
@@ -438,6 +437,12 @@ def current_review(task, token):
         theorem_sources = [{key: row[key] for key in allowed}
                            for row in state.source_citations(task, status["state"], action["theorem_sources"])]
     packet = build_packet(task / "main.tex", action, cutoff=cutoff, theorem_sources=theorem_sources)
+    return action, packet
+
+
+def current_review(task, token):
+    status = state.transact(task, {"op": "status"})
+    action, packet = review_packet(task, token, status)
     return status["state"]["revision"], action, packet
 
 
@@ -458,10 +463,9 @@ def prepare(task, token):
     return result
 
 
-def accept_receipt(task, token, session, receipt):
+def receipt_request(task, status, token, session, receipt):
     require(isinstance(receipt, dict), "expected one Reviewer receipt object")
-    task = intake.resolve_task_path(task)
-    revision, action, packet = current_review(task, token)
+    action, packet = review_packet(task, token, status)
     require(action["identity"] and session == action["identity"]["session"],
             "receipt must come from the bound Reviewer session")
     binding = {key: packet[key] for key in ("token", "snapshot_digest", "component", "gate")}
@@ -471,31 +475,59 @@ def accept_receipt(task, token, session, receipt):
     fields = ("verdict", "evidence", "issue", "location", "sources", "source", "source_version", "required",
               "theorem_uses", "theorems", "theorem_finding")
     request = {key: receipt[key] for key in fields if key in receipt}
-    return state.transact(task, {**request, **binding, "op": "result",
-                                "expected_revision": revision, "session": session})
+    return {**request, **binding, "session": session}
+
+
+def accept_receipt(task, token, session, receipt):
+    task = intake.resolve_task_path(task)
+    status = state.transact(task, {"op": "status"})
+    request = receipt_request(task, status, token, session, receipt)
+    return state.transact(task, {**request, "op": "result", "expected_revision": status["state"]["revision"]})
+
+
+def accept_receipts(task, receipts):
+    require(isinstance(receipts, list) and receipts, "provide a nonempty list of Reviewer receipts")
+    task = intake.resolve_task_path(task)
+    status = state.transact(task, {"op": "status"})
+    results = []
+    for row in receipts:
+        require(isinstance(row, dict), "each batch entry needs the exact receipt and its observed host session")
+        receipt = row.get("receipt")
+        require(isinstance(receipt, dict), "expected one Reviewer receipt object")
+        results.append(receipt_request(task, status, receipt.get("token"), row.get("session"), receipt))
+    return state.transact(task, {"op": "review-results", "results": results,
+                                "expected_revision": status["state"]["revision"]})
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task", required=True, type=Path)
-    parser.add_argument("--token", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--token")
+    mode.add_argument("--batch-receipts", help="Atomically record a JSON array of session/receipt objects from a file or - for stdin.")
     parser.add_argument("--receipt", help="Record the supplied receipt file, or - for stdin.")
     parser.add_argument("--session", help="Host session observed returning the receipt.")
     parser.add_argument("--compact", action="store_true", help="For a recorded receipt, return scheduling metadata instead of full ledger; durable evidence and checks are unchanged.")
     arguments = parser.parse_args()
     if bool(arguments.receipt) != bool(arguments.session):
         parser.error("--receipt and --session must be used together")
-    if arguments.compact and not arguments.receipt:
+    if arguments.batch_receipts and arguments.receipt:
+        parser.error("--batch-receipts includes its own receipts and sessions")
+    if arguments.compact and not (arguments.receipt or arguments.batch_receipts):
         parser.error("--compact is for receipt recording only")
     try:
-        if arguments.receipt:
+        if arguments.batch_receipts:
+            records = (json.load(sys.stdin) if arguments.batch_receipts == "-"
+                       else json.loads(Path(arguments.batch_receipts).read_text(encoding="utf-8")))
+            result = accept_receipts(arguments.task, records)
+        elif arguments.receipt:
             receipt = (json.load(sys.stdin) if arguments.receipt == "-"
                        else json.loads(Path(arguments.receipt).read_text(encoding="utf-8")))
             result = accept_receipt(arguments.task, arguments.token, arguments.session, receipt)
-            if arguments.compact:
-                result = state.compact_display(result)
         else:
             result = prepare(arguments.task, arguments.token)
+        if arguments.compact:
+            result = state.compact_display(result)
     except (KeyError, ValueError, TypeError, OSError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2

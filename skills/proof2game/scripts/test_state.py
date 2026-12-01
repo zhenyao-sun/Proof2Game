@@ -104,6 +104,47 @@ class Ledger(unittest.TestCase):
         self.assertEqual(self.data["state"]["round"], before["round"])
         self.assertEqual(self.data["state"]["actions"], before["actions"])
 
+    def test_batch_review_receipts_write_once_and_reject_partial_progress(self):
+        self.init()
+        self.change("advance")
+        rows = []
+        for reviewer in self.actions(role="reviewer")[:2]:
+            reviewer = self.bind(reviewer)
+            detached = review_dispatch.prepare(self.task, reviewer["token"])
+            receipt = {key: reviewer[key] for key in ("token", "snapshot_digest", "component", "gate")}
+            receipt.update(packet_sha256=detached["sha256"], verdict="pass", evidence="Synthetic check")
+            rows.append({"session": reviewer["identity"]["session"], "receipt": receipt})
+        self.assertEqual(len(rows), 2)
+        first, second = rows
+        before = state.transact(self.task, {"op": "status"})
+        invalid_batches = (
+            ([first, {**second, "session": first["session"]}], "bound Reviewer session"),
+            ([first, {**second, "receipt": {**second["receipt"], "packet_sha256": "wrong"}}], "review packet"),
+            ([first, first], "distinct current Reviewer actions"),
+            ([first, {**second, "receipt": {**second["receipt"], "evidence": ""}}], "evidence"),
+        )
+        for invalid_rows, reason in invalid_batches:
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(ValueError, reason):
+                    review_dispatch.accept_receipts(self.task, invalid_rows)
+                self.assertEqual(state.transact(self.task, {"op": "status"}), before)
+        command = [sys.executable, str(Path(review_dispatch.__file__)), "--task", str(self.task),
+                   "--batch-receipts", "-", "--compact"]
+        recorded = json.loads(subprocess.check_output(command, input=json.dumps(rows), text=True))
+        durable = state.transact(self.task, {"op": "status"})
+        self.assertEqual(recorded, state.compact_display({**durable, "stale": None}))
+        self.assertEqual(durable["state"]["revision"], before["state"]["revision"] + 1)
+        previous_history = before["state"]["history"]
+        self.assertEqual(durable["state"]["history"][:len(previous_history)], previous_history)
+        results = durable["state"]["history"][len(previous_history):]
+        self.assertEqual([event["kind"] for event in results], ["worker-result", "worker-result"])
+        self.assertEqual([event["result"]["session"] for event in results], [row["session"] for row in rows])
+        for row in rows:
+            next_action = next(action for action in durable["actions"]
+                               if action["component"] == row["receipt"]["component"])
+            self.assertNotEqual(next_action["token"], row["receipt"]["token"])
+            self.assertEqual(next_action["identity"]["session"], row["session"])
+
     def actions(self, **query):
         return [action for action in self.data["actions"] if all(action.get(key) == value for key, value in query.items())]
 

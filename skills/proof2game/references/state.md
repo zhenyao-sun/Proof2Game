@@ -60,6 +60,8 @@ a Reviewer continues with the same identity on subsequent gate tokens. `result`,
 `replace`, and `fixer-progress` repeat the bound `session`. Each completed result or
 replacement includes checkable `evidence`.
 
+When several distinct current Reviewer gates have returned, `scripts/review_dispatch.py --task TASK --batch-receipts FILE --compact` records them in one atomic ledger transaction. Supply a JSON array of objects with `session` (the observed returning host session) and `receipt` (the exact validated receipt object). Use `-` to read the array from stdin. Each row retains its independent packet and binding checks and its own history entry. A rejected row leaves the whole batch unwritten, so correct it or submit the other verified receipts separately. Dispatch each next gate only after recording its predecessor.
+
 - Reviewer verdicts are `pass`, `nonpass`, and `waiting-source`. Nonpass also takes
   `location` and `issue`. Sources and reuse pass need `sources` with the actual intake
   records used (an explicit empty list when none). Include an ID, original SHA-256,
