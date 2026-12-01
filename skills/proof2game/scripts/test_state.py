@@ -80,6 +80,30 @@ class Ledger(unittest.TestCase):
         self.assertEqual(durable["state"]["history"][-1]["result"]["evidence"], "Synthetic check")
         self.assertEqual(durable["state"]["history"][:-1], full["state"]["history"])
 
+    def test_takeover_preserves_paused_round_and_receipts(self):
+        self.init()
+        self.change("advance")
+        reviewer = self.action(role="reviewer")
+        self.result(reviewer, "pass")
+        self.change("pause", kind="user", evidence="synthetic pause")
+        before = self.data["state"]
+        request = {
+            "goal": {"id": "new-goal", "evidence": "synthetic active Goal"},
+            "coordinator": {"session": "new-main", "model": "gpt-6.2-sol", "effort": "medium",
+                            "evidence": "synthetic host metadata"},
+            "confirmation": "synthetic user authorization",
+        }
+        after = self.change("takeover", **request)
+        self.assertEqual(after["goal"], request["goal"])
+        self.assertEqual(after["coordinator"], request["coordinator"])
+        self.assertEqual(after["history"][:-1], before["history"])
+        self.assertEqual(after["history"][-1]["previous_goal"], before["goal"])
+        for key in ("round", "actions", "pause", "safe", "snapshot", "counters"):
+            self.assertEqual(after[key], before[key])
+        self.change("refactor-decision", decision="resume", confirmation="synthetic resume")
+        self.assertEqual(self.data["state"]["round"], before["round"])
+        self.assertEqual(self.data["state"]["actions"], before["actions"])
+
     def actions(self, **query):
         return [action for action in self.data["actions"] if all(action.get(key) == value for key, value in query.items())]
 

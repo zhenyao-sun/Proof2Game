@@ -1601,6 +1601,24 @@ def select_release(state, request):
            compatibility=request["compatibility"])
 
 
+def takeover(state, request):
+    require(state["phase"] == "paused" and state["goal"] and not state.get("goal_complete"),
+            "takeover requires a paused task with an unfinished Goal")
+    confirmation = evidence(request.get("confirmation"))
+    goal = request.get("goal")
+    require(isinstance(goal, dict), "real host Goal receipt required")
+    require(evidence(goal.get("id")) != state["goal"]["id"], "the Goal has not changed")
+    evidence(goal.get("evidence"))
+    coordinator = request.get("coordinator")
+    session = check_identity(coordinator, state["models"]["coordinator"])
+    require(session != state["coordinator"]["session"] and session not in state["used_sessions"],
+            "takeover requires a new coordinator session")
+    record(state, "takeover", previous_goal=state["goal"], previous_coordinator=state["coordinator"],
+           goal=goal, coordinator=coordinator, confirmation=confirmation)
+    state["goal"] = goal
+    state["coordinator"] = coordinator
+
+
 def start_entry(task, state, request):
     require(state["phase"] == "complete" or (state["phase"] == "paused"
              and request.get("abandon_evidence")), "finish or explicitly abandon the existing task first")
@@ -1699,6 +1717,8 @@ def operation(task, state, request):
         incident(task, state, request)
     elif op == "start":
         start_entry(task, state, request)
+    elif op == "takeover":
+        takeover(state, request)
     elif op == "select-release":
         select_release(state, request)
     elif op == "goal-complete":
