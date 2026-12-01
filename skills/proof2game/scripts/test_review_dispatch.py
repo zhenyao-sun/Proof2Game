@@ -67,6 +67,16 @@ class ReviewDispatchTest(unittest.TestCase):
         self.assertNotIn("Decide readability and presentation at this gate, not proof correctness.", math_prompt)
         self.assertIn("Check every nontrivial inference", math_prompt)
 
+    def test_proof_can_use_hypotheses_from_its_paired_statement(self):
+        for gate in ("self_contained", "mathematics"):
+            with self.subTest(gate=gate):
+                packet = review_dispatch.build_packet(self.main, self.action("main-proof", gate), cutoff=CUTOFF)
+                prompt = review_dispatch.worker_prompt(packet, self.scratch / "gate.json", "sha256")
+                self.assertIn("paired Statement's quantified variables and explicit hypotheses", prompt)
+                self.assertIn("does not need to be restated or proved", prompt)
+                self.assertIn("Establish the conclusions without assuming them", prompt)
+                self.assertIn("justify its hypotheses for that application", prompt)
+
     def test_statement_and_convention_expression_do_not_replace_mathematics(self):
         for cid in ("main", "setting"):
             for gate in ("expression", "mathematics"):

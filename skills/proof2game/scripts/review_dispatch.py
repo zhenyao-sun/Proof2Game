@@ -296,6 +296,12 @@ def worker_prompt(packet, path, packet_sha256):
     if gate == "expression" and kind != "proof":
         lines.append("Decide readability, formal boundaries and presentation at this gate, not mathematical correctness. A readable but potentially false formula or invalid mathematical inference belongs to the mathematics gate; do not return an expression nonpass solely for that. Locate a genuine presentation defect for a nonpass.")
     if kind == "proof":
+        lines.append(
+            "Use the paired Statement's quantified variables and explicit hypotheses within their stated scope. "
+            "A hypothesis already supplied there does not need to be restated or proved in this Proof. "
+            "Establish the conclusions without assuming them. A Proof applying this Statement elsewhere must "
+            "justify its hypotheses for that application."
+        )
         lines.append("The paired_statement_direct_interfaces supply only the directly referenced Statement interfaces needed to read the exact paired obligation; their presence is not itself evidence of an extra theorem use by this Proof. Do not expand their dependencies or read their proofs.")
     if packet["target_independent"]:
         lines.append("Judge this manuscript independently. The target publication must not influence your mathematical judgment.")

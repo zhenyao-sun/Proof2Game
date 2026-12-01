@@ -53,6 +53,8 @@ For every expression gate, distinguish presentation/readability from mathematica
 
 ### Proof gates in order
 
+The paired Statement supplies its quantified variables and explicit hypotheses within their stated scope. A Proof can use those hypotheses without restating or proving them and must establish the conclusions without assuming them. A Proof applying the Statement elsewhere must justify its hypotheses for that application.
+
 1. **Expression and readability.** Check that the mathematical argument and necessary navigation are readable without guessing. Judge presentation at this gate, not correctness. A readable but potentially invalid inference, missing mathematical proof step, or unverified hypothesis belongs to the mathematics gate; it is not an expression nonpass by itself.
 2. **Proof decomposition.** Apply the [shared proof decomposition criterion](decomposition.md) verbatim, using only this gate’s packet. The dispatcher supplies the same criterion used by Fixer. Report a located `nonpass` only if every condition is met, including evidence of an independent nontrivial proof obligation and the later direct use. Otherwise pass.
 3. **Self-containment.** Require the mathematical inputs needed to read and apply the steps, with actual interfaces and contexts.
