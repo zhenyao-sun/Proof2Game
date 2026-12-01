@@ -94,7 +94,7 @@ render('$\\symbol$',{levelId:'claim'});
 assert.equal(macroValue,'\\mathbb{R}');checks++;
 
 // A formula gets a swipe hint and a keyboard scroll stop only when its
-// rendered contents actually exceed the visible mobile region.
+// rendered contents actually exceed the available width.
 const scrollBox = {
  clientWidth: 220, scrollWidth: 380, attributes: {},
  setAttribute(name,value){this.attributes[name]=value;},
@@ -104,9 +104,8 @@ const frame = {
  firstElementChild:scrollBox, dataset:{},
  hasAttribute(name){return name==='data-scroll-hint' && 'scrollHint' in this.dataset;},
 };
-let phone = true;
 const layoutContext = {
- document:{querySelectorAll:()=>[frame]}, requestAnimationFrame:fn=>fn(), boardGame:false, mobileLayout:()=>phone, t:key=>key,
+ document:{querySelectorAll:()=>[frame]}, requestAnimationFrame:fn=>fn(), t:key=>key,
 };
 vm.createContext(layoutContext);
 vm.runInContext(source.slice(source.indexOf('  function updateFormulaEdges'),source.indexOf('  function renderMobileControls')), layoutContext);
@@ -119,6 +118,7 @@ function checkScrollHint(width, expected){
  checks++;
 }
 checkScrollHint(220,true);
+checkScrollHint(379,false);
 checkScrollHint(380,false);
 checkScrollHint(0,false);
 checkScrollHint(220,true);
@@ -136,8 +136,6 @@ for(const text of ['See $x+y$.',String.raw`See \[x+y\].`]){
  assert.deepEqual([formulaFrame.dataset.fadeLeft,formulaFrame.dataset.fadeRight],['false','false']);
  checks++;
 }
-phone=false;
-checkScrollHint(220,false);
 // A multi-part explanation keeps lists and display math in reading order.
 const mixed=render(String.raw`\begin{enumerate}\item Up\item Down\end{enumerate}`+'\n\nThe shared point $z$.\n\nConclusion.');
 const paragraphs=mixed.children.filter(node=>node.tag==='span' && node.textContent.trim());

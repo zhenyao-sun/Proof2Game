@@ -21,6 +21,7 @@ from state import default_models
 TUTOR_MODEL, TUTOR_REASONING = default_models()["tutor"]
 BROWSER_FILES = (
     'app.js', 'style.css', 'browser-entry.mjs', 'browser-engine.mjs',
+    'card-tree.mjs', 'card-tutor.mjs', 'card-view.mjs',
     'level-tree.mjs', 'ai-connection.mjs', 'save-store.mjs',
 )
 

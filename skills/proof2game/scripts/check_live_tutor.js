@@ -27,7 +27,7 @@ async function main() {
   });
   await new Promise((resolve,reject)=>server.once('error',reject).listen(0,'127.0.0.1',resolve));
   let browser, stage = 'launch local WebKit';
-  const checks = {verification:0, guide:0, chat:0};
+  const checks = {verification:0, cards:0};
   const statuses = [];
   try {
     browser = await webkit.launch();
@@ -43,8 +43,7 @@ async function main() {
       if (body.model!==game.model) credentialLeak = true;
       const prompt = body.messages[0].content;
       if (prompt==='Reply with OK.') checks.verification++;
-      else if (typeof prompt==='object' && prompt[0]?.text?.startsWith('Respond to')) checks.chat++;
-      else checks.guide++;
+      else checks.cards++;
     });
     page.on('response',res=>{if(res.url()==='https://api.deepseek.com/chat/completions')statuses.push(res.status());});
     await page.goto(base);
@@ -59,56 +58,31 @@ async function main() {
     });
     if(!await page.evaluate(()=>window.proof2gameBrowser.connection().authenticated))throw new Error();
     await page.locator('#close-ai').click();
-    stage = 'receive Guide opening';
+    stage = 'receive opening card';
     await page.locator('#next-level').click();
     await page.locator('.level-node').first().click();
-    await page.locator('.blackboard').waitFor();
-    const board = page.locator('.blackboard');
-    const opening=await board.textContent(),speech=page.locator('#guide-narration');
-    const entries=board.locator(':scope > li'),firstItems=await entries.locator('.board-math').allTextContents();
-    if (!opening.trim() || !(await speech.innerText()).trim()) throw new Error();
-    await page.locator('#round-forward').click();
-    if(!await page.locator('#round-forward').isDisabled())throw new Error();
-    if(await speech.isVisible()||await board.textContent()!==opening)throw new Error();
-    for(const id of ['board-confirm','board-predict']) if (!(await page.locator('#'+id).innerText()).trim()) throw new Error();
-    stage = 'receive a second Guide round on the same board';
-    await page.locator('#board-predict').click();
-    await speech.waitFor();
-    const secondItems=await entries.locator('.board-math').allTextContents();
-    if(!firstItems.length||secondItems.some(text=>!text.trim())||
-      firstItems.some((text,index)=>text!==secondItems[index]))throw new Error();
-    await page.locator('#round-back').click();
-    if(await entries.count()!==firstItems.length||await board.textContent()!==opening||await speech.isVisible())throw new Error();
-    await page.locator('#round-forward').click();
-    if(await entries.count()!==secondItems.length||!await speech.isVisible())throw new Error();
-    stage = 'receive a typed follow-up using the existing board';
-    await page.locator('#round-forward').click();
-    await page.locator('#chat-input').fill('Using the mathematics already visible here, explain one point in a single sentence. Please leave the blackboard unchanged.');
-    await page.locator('#send-message').click();await speech.waitFor();
-    if(!(await speech.innerText()).trim()||JSON.stringify(await entries.locator('.board-math').allTextContents())!==JSON.stringify(secondItems))throw new Error();
-    stage = 'receive text Chat response';
-    await page.locator('#mobile-chat').click();
-    await page.locator('#chat-input').fill('Can you draw the relation in this example? Please explain it briefly in words.');
-    await page.locator('#send-message').click();
-    await page.locator('.chat-message.assistant .message-body').waitFor();
-    stage = 'check restored messages and credential boundaries';
+    const cards = page.locator('#card-list');
+    await cards.locator('[data-kind="opening"] .card-text').waitFor();
+    stage = 'receive branch goal';
+    await cards.locator('[data-action="branch"]').first().click();
+    await page.locator('#card-input').fill('Explore a concrete example of this idea.');
+    await page.locator('#submit-card').click();
+    await cards.locator('[data-kind="goal"] .card-text').waitFor();
+    stage = 'check restored branch and credential boundaries';
     await page.reload();
-    const restored = await page.evaluate(async () => {
-      const engine = window.proof2gameBrowser;
-      if (!engine) return null;
-      return {verified:engine.connection().authenticated, save:await engine.request('/api/save/export')};
-    }).catch(()=>null);
-    await page.waitForFunction(()=>Boolean(window.proof2gameBrowser));
-    const result=restored || await page.evaluate(async()=>({verified:window.proof2gameBrowser.connection().authenticated,
-      save:await window.proof2gameBrowser.request('/api/save/export')}));
-    const lesson=result.save.progress.levels[game.levels[0].id];
-    const turns=lesson?.messages.filter(m=>m.role==='assistant'&&Array.isArray(m.board)&&m.content?.trim())||[];
-    if (!result.verified || turns.length<3 || turns.slice(1).some(m=>m.source_excerpt) ||
-        !lesson?.messages.some(m=>m.board?.some(item=>['main','side'].includes(item.kind)&&item.math.trim())) ||
-        !lesson.chat?.messages.some(m=>m.role==='assistant') || JSON.stringify(result.save).includes(key) ||
-        credentialLeak || !checks.verification || !checks.guide || !checks.chat || !statuses.includes(200)) throw new Error();
+    await cards.locator('[data-kind="goal"] .card-text').waitFor();
+    const result = await page.evaluate(async () => ({
+      verified:window.proof2gameBrowser.connection().authenticated,
+      save:await window.proof2gameBrowser.request('/api/save/export')
+    }));
+    const lesson = result.save.progress.levels[game.levels[0].id];
+    const child = Object.values(lesson.columns).find(column=>column.origin?.column==='main');
+    if (!result.verified || !lesson.columns.main.cards[0]?.text || child?.cards[0]?.kind!=='goal' ||
+        !child.cards[0].text.trim() || child.origin.card!==lesson.columns.main.cards[0].id ||
+        JSON.stringify(result.save).includes(key) || credentialLeak || !checks.verification ||
+        checks.cards<2 || !statuses.includes(200)) throw new Error();
     console.log(JSON.stringify({browser:'WebKit',version:browser.version(),origin:'loopback',provider:'api.deepseek.com',
-      model:game.model,opening:turns[0].source_excerpt?'manuscript excerpt':'generated',requests:checks,restored:true,credentialChecks:'passed'}));
+      model:game.model,opening:'generated',branchGoal:'generated',requests:checks,restored:true,credentialChecks:'passed'}));
   } catch {
     // Playwright diagnostics may include form input. Report only the stage and HTTP status codes.
     throw new Error('Local live check failed during '+stage+' (provider HTTP '+statuses.join(',')+').');

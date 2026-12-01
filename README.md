@@ -35,9 +35,10 @@ The Summary opens with one sentence stating the paper’s main contribution. The
 ## What it's like to play
 
 - **Explore the proof village.** Follow the roads between convention stations, statement halls and proof workshops. Completed houses light up. Use **Continue learning** to find your next house, then tap it to enter.
-- **Work through one idea at a time.** The Guide can explain one formula over several rounds. New mathematics appears in a bulleted list on the same blackboard. A solid bullet marks the main argument. Select a hollow-bullet side note to erase it from the current board. Scroll up to revisit it, and read the current short explanation beneath the board in English or Chinese. Use the arrows on either side of the explanation. **→** opens the three responses in separate rows. Confirm the point, choose the suggested question or write your own. Use **←** and **→** to revisit each explanation and its responses. Repeating a response reuses the saved explanation. Choosing another response replaces subsequent learning after the new board arrives.
-- **See the source.** Open **Original** to read the manuscript, follow its references, complete the level directly or restart from its opening. You can also complete the level at the Guide’s closing board. Regular chat is available for open-ended questions.
-- **Pick up where you left off.** Save a checkpoint in one click, restore the progress you had before a load or import, or download your conversations and progress to continue the same game on another device.
+- **Work through one idea at a time.** Each card teaches one small step in a single sentence. Tap ✓ to continue, ↻ to explain what was unclear, or → to start a branch about your own question. You can open several branches from a card and explore further branches within them.
+- **Follow a branch at your own pace.** Drag up or down to read its cards. Drag right to return to the exact card where you started. Drag left to choose a branch and resume at its latest card. Completing a branch brings you back to its starting point.
+- **Read and revisit the source.** Switch to **Original** to read the manuscript and follow its references. Confirm the main line’s finish card or mark the level understood in Original to unlock the next house. To revisit an earlier step, tap × and confirm to remove that card and everything growing from it.
+- **Keep a checkpoint.** Save a card tree in one click, restore the progress you had before a load or import, or download a save for the same game on another device.
 
 ## Meet the team
 
@@ -94,11 +95,11 @@ One Codex session coordinates the work. Each specialist takes a different part o
 
 Open the shared GitHub Pages link to enter the game directly in your browser. No Codex installation or local server is needed to play.
 
-You can explore the map and locate the next house immediately. To enter a level, open **AI Connection** and verify your DeepSeek API key. DeepSeek handles Guide and Chat requests and bills your account.
+You can explore the map and locate the next house immediately. To enter a level, open **AI Connection** and verify your DeepSeek API key. DeepSeek generates tutor cards and bills your account.
 
-The browser remembers your verified connection. You can change or clear the key in **AI Connection**. The browser sends the key only to DeepSeek. Save files contain your active Guide route, conversations and progress. Transfer a current-format save to the same manuscript snapshot on another device. A tall browser window automatically rotates the entire game into landscape.
+The browser remembers your verified connection. You can change or clear the key in **AI Connection**. The browser sends the key only to DeepSeek. Save files contain your cards, branches, submitted questions and understanding records. Transfer a current-format save to the same manuscript snapshot on another device. The map, original text and card canvas stay upright in portrait and wide windows.
 
-Authors receive a locally tested landscape website with a working DeepSeek tutor. They choose whether and when to [publish it to GitHub Pages](skills/proof2game/references/game.md#publish-the-website). Existing published games keep their original runtime until their author explicitly requests a new export.
+Authors receive a locally tested portrait website with a working DeepSeek tutor. They choose whether and when to [publish it to GitHub Pages](skills/proof2game/references/game.md#publish-the-website). Existing published games keep their original runtime until their author explicitly requests a new export.
 
 ## Examples
 
@@ -117,8 +118,8 @@ If you already have a verified release checkout, use it and let Proof2Game check
 ```sh
 proof2game_releases="$HOME/Library/Application Support/Proof2Game/releases"
 mkdir -p "$proof2game_releases"
-git clone --depth 1 --branch v0.6.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.6.0"
-python3 "$proof2game_releases/v0.6.0/skills/proof2game/scripts/release.py" verify
+git clone --depth 1 --branch v0.7.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.7.0"
+python3 "$proof2game_releases/v0.7.0/skills/proof2game/scripts/release.py" verify
 ```
 
 Load the skill at the `entrypoint` returned by the verifier. You can run the full guided workflow, ingest a reference PDF, verify an existing game script, or request a refactor. [Skill documentation](skills/proof2game/SKILL.md)

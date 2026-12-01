@@ -3,6 +3,8 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const boardGame = Boolean(window.proof2gameBrowser && document.body?.classList.contains('board-game'));
+  const cardGame = Boolean(window.createProof2GameCardView);
+  let cards;
   const boardViews = new Map();
   let state = null;
   let currentLevel = null;
@@ -160,6 +162,21 @@
     mainItem:'主线条目',sideItem:'支线条目',selectSide:'选择支线条目',eraseItem:'擦除',invalidBoardItem:'只能擦除当前黑板上可见的支线条目。',restart:'重新开始',cancel:'取消',sendShort:'发送',
     restartImpact:'回到本关开场？首次进入本关以后的学习记录将重置，包括其他关卡的对话、通关和解锁。独立手动存档会保留。',
     unsupportedSave:'不支持此存档格式，当前进度及源存档均已保留。',invalidSave:'存档中的学习记录无效。'});
+  Object.assign(en,{canvas:'Card Canvas',columnReading:'Current card column',mainLine:'Main line',branchLine:'Branch',
+    cardCount:n=>n+(n===1?' card':' cards'),backOrigin:'Drag right to return',pickBranch:'Drag left to choose a branch',
+    branches:'Branches',noBranches:'This column has no branches yet.',dismiss:'Close',deleteCard:'Delete this card and its descendants',
+    confirmDelete:'Confirm',branch:'Start a branch',rewrite:'Explain again',advance:'I understand this step',finish:'Confirm completion',
+    branchQuestion:'What would you like to explore?',rewriteQuestion:'Which part was unclear?',restoreInput:'Edit submitted text',
+    preparing:{start:'Preparing the opening card…',branch:'Preparing the branch goal…',rewrite:'Rewriting this card…',advance:'Preparing the next card…'},
+    network:'The card could not be generated. Please retry.',balance:'Insufficient DeepSeek balance.',rateLimited:'DeepSeek is busy. Please retry.',
+    tutorFormat:'The tutor could not format one short card.',saveDescription:'Load a saved card tree or download a copy of your progress.'});
+  Object.assign(zh,{canvas:'卡片画布',columnReading:'当前卡片列',mainLine:'主线',branchLine:'支线',cardCount:n=>n+' 张卡',
+    backOrigin:'右拖回发起卡',pickBranch:'左拖选支线',branches:'选择支线',noBranches:'这列还没有支线。',dismiss:'关闭',
+    deleteCard:'删除本卡及其子树',confirmDelete:'确认',branch:'开支线',rewrite:'重讲',advance:'我已理解这一步',finish:'确认完成',
+    branchQuestion:'想聊什么？',rewriteQuestion:'哪里没懂？',restoreInput:'编辑已提交的内容',
+    preparing:{start:'正在准备开场卡…',branch:'正在准备支线目标卡…',rewrite:'正在重讲这张卡…',advance:'正在准备下一张卡…'},
+    network:'这张卡未能生成，请重试。',balance:'DeepSeek 账户余额不足。',rateLimited:'DeepSeek 请求繁忙，请稍后重试。',
+    tutorFormat:'导师未能生成一句简短的卡片。',saveDescription:'可以载入已保存的卡片树，也可以下载进度副本。'});
   function language(){return state?.game?.chinese&&state.progress.language==='中文'?'中文':'English';}
   function words(){return language()==='中文'?zh:en;}
   function t(key){return words()[key]??en[key]??key;}
@@ -176,6 +193,7 @@
     document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
     document.querySelectorAll('[data-i18n-label]').forEach(el => { el.setAttribute('aria-label',t(el.dataset.i18nLabel)); });
     document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title=t(el.dataset.i18nTitle); });
+    if(cardGame){renderLanguageMenus();return;}
     $('chat-input').placeholder = t('placeholder');
     document.querySelector('.garden').setAttribute('aria-label', t('map'));
     ['close-level','close-level-small'].forEach(id => $(id).setAttribute('aria-label', t('close')));
@@ -291,6 +309,37 @@
     }
     if(cursor<source.length) result.push({type:'text',text:source.slice(cursor)});
     return result;
+  }
+  function boardProseParts(part) {
+    // Tutor-generated board prose sometimes arrives in a single display with text boxes.
+    // Unbox only top-level prose. Keep aligned and genuinely structured formulas intact.
+    const body=part.text;
+    if(part.type!=='math'||!/\\(?:text|mbox)\s*\{/.test(body)||/\\\\|\\(?:begin|end|left|right|tag)\b|&/.test(body))return [part];
+    const pieces=[];
+    let depth=0,cursor=0,end=body.length,letters=0;
+    function addMath(source) {
+      const math=source.trim();
+      if(!math)return;
+      if(source.startsWith(' '))pieces.push({type:'text',text:' '});
+      pieces.push(/^[.,;:!?。；，：！？]+$/.test(math)?{type:'text',text:math}:{...part,text:math,display:false});
+      if(source.endsWith(' '))pieces.push({type:'text',text:' '});
+    }
+    for(const match of body.matchAll(/\\(?:text|mbox)\s*\{([^{}\\]+)\}|\\.|[{}]/g)){
+      if(match[1]!==undefined&&depth===0){
+        addMath(body.slice(cursor,match.index));
+        pieces.push({type:'text',text:match[1]});
+        cursor=match.index+match[0].length;
+        letters+=(match[1].match(/\p{L}/gu)||[]).length;
+      }else if(match[0]==='{')depth++;
+      else if(match[0]==='}'&&--depth<0){
+        // A single unmatched final brace is harmless in an otherwise prose-only wrapper.
+        if(body.slice(match.index+1).trim())return [part];
+        end=match.index;depth=0;
+      }
+    }
+    if(depth||letters<12)return [part];
+    addMath(body.slice(cursor,end));
+    return pieces;
   }
 
   function referenceLink(ref,label,page){
@@ -456,7 +505,8 @@
     tokens.anchorLabels=Boolean(options.levelId);
     let equationIndex=options.equationOffset||0;
     tokens.mathMacros=state?.game?.math_macros||{};
-    const prose=mathSegments(text,namespace).map(part=>{
+    const parts=mathSegments(text,namespace);
+    const prose=(options.board?parts.flatMap(boardProseParts):parts).map(part=>{
       if(part.type==='text')return part.text;
       if(part.display){equationIndex++;part.equation=options.levelId?sourceLevel?.equations?.find(eq=>eq.index===equationIndex):undefined;}
       return '\uE000'+(tokens.push(part)-1)+'\uE001';
@@ -703,9 +753,10 @@
     requestAnimationFrame(frame);
   }
   function updateFormulaEdges(frame,scroller){
-    const overflow=(boardGame||mobileLayout()) && scroller.clientWidth>0 && scroller.scrollWidth>scroller.clientWidth+1;
+    const overflow=scroller.clientWidth>0 && scroller.scrollWidth>scroller.clientWidth+1;
     frame.dataset.fadeLeft=String(overflow && scroller.scrollLeft>1);
     frame.dataset.fadeRight=String(overflow && (scroller.scrollLeft||0)+scroller.clientWidth<scroller.scrollWidth-1);
+    return overflow;
   }
   let equationCheckPending=false;
   function scheduleEquationCheck(){
@@ -713,12 +764,9 @@
     equationCheckPending=true;
     requestAnimationFrame(()=>{
       equationCheckPending=false;
-      const mobile=boardGame||mobileLayout();
       for(const frame of document.querySelectorAll('.equation-frame')){
         const scroller=frame.firstElementChild;
-        updateFormulaEdges(frame,scroller);
-        const overflow=mobile && scroller.clientWidth>0 && scroller.scrollWidth>scroller.clientWidth+1;
-        if(overflow){
+        if(updateFormulaEdges(frame,scroller)){
           const label=t('formulaScroll');
           frame.dataset.scrollHint=label;
           scroller.tabIndex=0;
@@ -807,7 +855,7 @@
     }
     banner.hidden=!text || inlineVisible;banner.textContent=text;
   }
-  $('messages').addEventListener('scroll',()=>{if(pendingTask)updateTopic();},{passive:true});
+  if(!cardGame)$('messages').addEventListener('scroll',()=>{if(pendingTask)updateTopic();},{passive:true});
   window.addEventListener('proof2game-topic',event=>{
     const topic=event.detail;
     if(!pendingTask || !topic || topic.level_id!==pendingTask?.levelId || topic.mode!==pendingTask.mode)return;
@@ -890,7 +938,7 @@
     const entry=element('li','board-entry'),math=element('div','board-math');
     entry.dataset.round=String(item.round);entry.dataset.item=String(item.index);entry.dataset.kind=item.kind;
     entry.boardSource=item.math;entry.setAttribute('aria-roledescription',t(item.kind==='side'?'sideItem':'mainItem'));
-    renderRich(math,item.math,{macroLevelId:level.id});
+    renderRich(math,item.math,{macroLevelId:level.id,board:true});
     entry.append(math);
     if(item.kind==='side'){
       const pick=element('button','board-pick');pick.type='button';
@@ -963,14 +1011,7 @@
     const pending=same&&action==='understand'&&levelState(id).phase==='awaiting_continuation';
     await act(pending?'continue':action,pending?{}:{round_index:index,...(action==='message'?{message}:{})});
   }
-  function renderLevel() {
-    if (!currentLevel || !state) return;
-    const level=levels().find(item=>item.id===currentLevel); if (!level) return;
-    renderMobileControls();
-    const saved=conversationState(),regular=chatMode()==='chat'; const done=completed().has(currentLevel);
-    for(const [mode,id] of [['guide','mode-guide'],['chat','mode-chat']]){const tab=$(id);tab.setAttribute('aria-pressed',String(chatMode()===mode));tab.disabled=saveBusy;}
-    renderComposer(chatMode());
-    renderLevelHeading(level);
+  function renderOriginal(level) {
     const original=$('level-original'), localized=localizedLevel(level);
     const sections=localized.result_sections;
     let equationOffset=0;
@@ -1011,6 +1052,17 @@
       image.alt=imagePath.split('/').pop();image.loading='lazy';image.decoding='async';
       figure.append(image,element('figcaption','',image.alt));$('level-images').append(figure);
     }
+  }
+  function renderLevel() {
+    if(cardGame){cards?.render();return;}
+    if (!currentLevel || !state) return;
+    const level=levels().find(item=>item.id===currentLevel); if (!level) return;
+    renderMobileControls();
+    const saved=conversationState(),regular=chatMode()==='chat'; const done=completed().has(currentLevel);
+    for(const [mode,id] of [['guide','mode-guide'],['chat','mode-chat']]){const tab=$(id);tab.setAttribute('aria-pressed',String(chatMode()===mode));tab.disabled=saveBusy;}
+    renderComposer(chatMode());
+    renderLevelHeading(level);
+    renderOriginal(level);
     const understandAll=$('understand-all');
     understandAll.textContent=done?t('understood'):words().understandComponent[level.type];
     understandAll.disabled=(busy&&!(boardGame&&pendingTask?.action==='start'&&pendingTask.levelId===currentLevel))||saveBusy||done||!levelStatus().available.has(currentLevel);
@@ -1106,7 +1158,7 @@
     if(state&&next.progress.revision<state.progress.revision)return;
     state=next;applyInterface();
     renderConnectionStatus();
-    renderForest();renderLevel();renderSaves();renderUndo();schedulePrefetch();
+    renderForest();renderLevel();renderSaves();if(!cardGame)renderUndo();schedulePrefetch();
   }
   function renderConnectionStatus(){
     if(!state)return;
@@ -1134,6 +1186,7 @@
     return null;
   }
   function schedulePrefetch(){
+    if(cardGame){cards?.schedulePreparation();return;}
     clearTimeout(prefetchTimer);
     const levelId=prefetchLevel();if(!levelId)return;
     prefetchTimer=setTimeout(()=>{
@@ -1419,7 +1472,7 @@
       if(epoch!==actionEpoch)return false;
       if(restoring){
         closeLevel({keepPending:true});currentLevel=null;
-        conversationDrafts.clear();unsentChatMessages.clear();levelViews.clear();boardViews.clear();
+        cards?.reset();conversationDrafts.clear();unsentChatMessages.clear();levelViews.clear();boardViews.clear();
         alignedPassage=null;pendingViewMode=null;deferredOpening=null;forestViewInitialized=false;
         window.history.replaceState(null,'',window.location.pathname);
       }
@@ -1457,13 +1510,14 @@
   function focusReference(key){
     const anchor=document.getElementById(referenceAnchor(key));
     const heading=$('level-title').hidden?$('mobile-level-meta'):$('level-title');
-    const target=anchor?.closest('.numbered-equation')||anchor?.closest('.prose-run')||heading;
+    const target=anchor?.closest('.numbered-equation')||anchor?.closest('.prose-run')||anchor?.closest('.formal-statement')||heading;
     target.classList.add('reference-target');
     setTimeout(()=>target.classList.remove('reference-target'),3000);
     const scroll=document.querySelector('.component-scroll');
     if(anchor)scroll.scrollTop+=target.getBoundingClientRect().top-scroll.getBoundingClientRect().top-12;
   }
   async function openLevel(id,options={}) {
+    if(cardGame)return cards.open(id,options);
     if (saveBusy) return;
     const {available}=levelStatus();
     if(!levels().some(level=>level.id===id))return;
@@ -1545,6 +1599,7 @@
     const source=fromHistory && entry && entry.depth < referenceDepth ? entry.source : null;
     await openLevel(id,{historyMode:'none',reference:query.get('ref'),source});
   }
+  if(!cardGame){
   document.addEventListener('click',event=>{
     const link=event.target.closest?.('a.internal-reference');
     if(!link||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
@@ -1565,6 +1620,7 @@
   $('mobile-forward').addEventListener('click',()=>{if(!$('mobile-forward').disabled)window.history.forward();});
   $('level-back').addEventListener('click',()=>{if(!busy&&!saveBusy)window.history.back();});
   $('level-forward').addEventListener('click',()=>{if(!busy&&!saveBusy)window.history.forward();});
+  }
   const mapView=$('map-scroll'), mapPointers=new Map();
   if(boardGame&&window.ResizeObserver)new ResizeObserver(()=>applyCamera()).observe(mapView);
   let mapDragged=false, ignoreHouseClick=false, pinchDistance=0, pinchCenter=null;
@@ -1685,6 +1741,41 @@
     else zoomAt(event.key==='-' ? .82 : 1.22,{x:0,y:0});
     nearestHouse();
   });
+  function bindGameControls(){
+    for(const id of ['save-game','save-game-level','save-game-dialog'])$(id).addEventListener('click',()=>saveAction('save_create'));
+    for(const id of ['open-saves','open-saves-level'])$(id).addEventListener('click',openSaves);
+    $('close-saves').addEventListener('click',()=>$('save-dialog').close());
+    $('import-save').addEventListener('click',()=>$('save-upload').click());
+    $('save-upload').addEventListener('change',importSave);
+    for(const id of ['language-map','language-level'])$(id).addEventListener('change',()=>switchLanguage($(id).value));
+    $('connection-check').addEventListener('click',()=>window.proof2gameBrowser?window.openProof2GameConnection():act('connection'));
+    downloadSave($('export-current'),'/api/save/export');
+    window.addEventListener('ai-connection-change',event=>{
+      if(!state)return;
+      state.connection={...state.connection,...event.detail};
+      renderConnectionStatus();
+      schedulePrefetch();
+    });
+    window.addEventListener('storage',event=>{
+      const engine=window.proof2gameBrowser;
+      if(!engine)return;
+      engine.syncCredentials?.(event.key);
+      if(!event.key||event.key===engine.storageKey)request('/api/game').then(accept).catch(error=>notice('global-error',error.message));
+    });
+    $('next-level').addEventListener('click',()=>{const {next}=levelStatus();if(next)centerHouse(next.id);});
+  }
+  if(cardGame){
+    cards=window.createProof2GameCardView({$, engine:window.proof2gameBrowser, state:()=>state, level:()=>currentLevel,
+      setLevel:id=>{currentLevel=id;}, accept, t, words, element, levelStatus, language, needsBrowserKey, notice,
+      renderRich, renderOriginal, renderLevelHeading, focusReference, scheduleEquationCheck, flyToUnlockedHouse, discardReferenceForward});
+    bindGameControls();
+    cards.initialize();
+    window.addEventListener('proof2game-progress',event=>accept(event.detail));
+    window.addEventListener('resize',()=>{scheduleEquationCheck();if(state)renderForest();});
+    window.addEventListener('pageshow',event=>{if(event.persisted)request('/api/game').then(accept).catch(()=>{});});
+    request('/api/game').then(result=>{accept(result);cards.navigate(false);}).catch(error=>notice('global-error',error.message));
+    return;
+  }
   async function flushViewSelection(){
     if(busy||saveBusy)return;
     const choice=pendingViewMode,opening=deferredOpening;
@@ -1726,33 +1817,32 @@
     $('mobile-'+mode).addEventListener('click',()=>switchMode(mode));
   }
   if(!boardGame)for(const id of ['undo-map','undo-level','mobile-undo'])$(id).addEventListener('click',()=>withdrawMessage());
-  for(const id of ['save-game','save-game-level','save-game-dialog'])$(id).addEventListener('click',()=>saveAction('save_create'));
-  for(const id of ['open-saves','open-saves-level'])$(id).addEventListener('click',openSaves);
-  $('close-saves').addEventListener('click',()=>$('save-dialog').close());
-  $('import-save').addEventListener('click',()=>$('save-upload').click());
-  $('save-upload').addEventListener('change',importSave);
   $('mode-guide').addEventListener('click',()=>switchMode('guide'));
   $('mode-chat').addEventListener('click',()=>switchMode('chat'));
-  for(const id of ['language-map','language-level'])$(id).addEventListener('change',()=>switchLanguage($(id).value));
+  bindGameControls();
   if(boardGame){
     const paper=$('messages');let boardDrag=null;
     // A rotated DOM scrollport still interprets native panning in physical screen axes.
     paper.addEventListener('touchstart',event=>{
       boardDrag=null;
       if(document.documentElement.dataset.rotated!=='true'||panelName()!=='guide'||event.touches.length!==1)return;
-      const touch=event.touches[0],math=event.target.closest('.rendered-equation,.rendered-inline');
+      const touch=event.touches[0];
+      const math=event.target.closest('.equation-frame[data-scroll-hint] > :is(.rendered-equation,.rendered-inline)');
       boardDrag={id:touch.identifier,x:touch.clientX,y:touch.clientY,top:paper.scrollTop,left:math?.scrollLeft||0,
-        math:math?.scrollWidth>math?.clientWidth+1?math:null,axis:null};
+        math,axis:null};
     },{passive:true});
     paper.addEventListener('touchmove',event=>{
       const drag=boardDrag,touch=event.touches[0];
       if(!drag||event.touches.length!==1||touch.identifier!==drag.id){boardDrag=null;return;}
       const dx=touch.clientX-drag.x,dy=touch.clientY-drag.y;
-      if(!drag.axis&&Math.max(Math.abs(dx),Math.abs(dy))>5)drag.axis=Math.abs(dx)>=Math.abs(dy)?'paper':'formula';
+      if(!drag.axis&&Math.max(Math.abs(dx),Math.abs(dy))>5){
+        if(Math.abs(dx)>=Math.abs(dy))drag.axis='paper';
+        else if(drag.math)drag.axis='formula';
+      }
       if(!drag.axis)return;
       event.preventDefault();
       if(drag.axis==='paper')paper.scrollTop=drag.top+dx;
-      else if(drag.math)drag.math.scrollLeft=drag.left-dy;
+      else drag.math.scrollLeft=drag.left-dy;
     },{passive:false});
     for(const type of ['touchend','touchcancel'])paper.addEventListener(type,()=>{boardDrag=null;},{passive:true});
     $('round-back').addEventListener('click',()=>moveGuideScreen(-1));
@@ -1766,22 +1856,8 @@
     $('confirm-restart').addEventListener('click',()=>{$('restart-dialog').close();act('restart');});
   }
   $('understand-all').addEventListener('click',()=>act('understand_all'));
-  $('connection-check').addEventListener('click',()=>window.proof2gameBrowser?window.openProof2GameConnection():act('connection'));
-  downloadSave($('export-current'),'/api/save/export');
-  window.addEventListener('ai-connection-change',event=>{
-    if(!state)return;
-    state.connection={...state.connection,...event.detail};
-    renderConnectionStatus();
-    schedulePrefetch();
-  });
-  window.addEventListener('storage',event=>{
-    const engine=window.proof2gameBrowser;
-    if(!engine)return;
-    engine.syncCredentials?.(event.key);
-    if(!event.key||event.key===engine.storageKey)request('/api/game').then(accept).catch(error=>notice('global-error',error.message));
-  });
-  $('next-level').addEventListener('click',()=>{const {next}=levelStatus();if(next)centerHouse(next.id);});
   function closeLevel(options={}) {
+    if(cardGame)return cards.close(options);
     if(!options.keepPending)pendingNavigation=null;
     clearTimeout(prefetchTimer);
     rememberView();guideAsking=false;
@@ -1928,6 +2004,7 @@
   if(boardGame){
     sizeGame();window.addEventListener('resize',sizeGame);
     visualViewport?.addEventListener('resize',sizeGame);
+    visualViewport?.addEventListener('resize',scheduleEquationCheck);
     visualViewport?.addEventListener('scroll',sizeGame);
   }
   if(visualViewport){
