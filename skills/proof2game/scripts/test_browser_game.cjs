@@ -430,3 +430,22 @@ test('only a dedicated question may finish, after a teaching step; clarifying a 
   assert.equal(cardAt(state,goal.column).kind,'finish');
   state=await aux(f,'advance',state.destination);assert.equal(state.finished,'branch');assert.deepEqual(state.destination,start);
 });
+
+test('valid JSON control escapes recover literal TeX commands inside math without changing genuine whitespace',async()=>{
+  const fixtures=[
+    [String.raw`{"kind":"opening","text":"Compare $\theta$, $\rho$, and $x\neq y$."}`,
+      String.raw`Compare $\theta$, $\rho$, and $x\neq y$.`],
+    [String.raw`{"kind":"opening","text":"Read $$\frac{\beta}{\tau}\rightarrow\nabla f$$."}`,
+      String.raw`Read $$\frac{\beta}{\tau}\rightarrow\nabla f$$.`],
+    [String.raw`{"kind":"opening","text":"Read \\(\nu+\\theta\\) and \\[\right|\rho\right|\\]."}`,
+      String.raw`Read \(\nu+\theta\) and \[\right|\rho\right|\].`],
+    [String.raw`{"kind":"opening","text":"Read \\begin{aligned}x&=\theta\\end{aligned}."}`,String.raw`Read \begin{aligned}x&=\theta\end{aligned}.`],
+    [JSON.stringify({kind:'opening',text:'Read\nnext\tword\rhere and $x+\ny+\tz$.'}),'Read\nnext\tword\rhere and $x+\ny+\tz$.'],
+    [String.raw`{"kind":"opening","text":"Read\ntext\trho and $x+\u000ay+\\rho$."}`,'Read\ntext\trho and $x+\ny+\\rho$.'],
+    [String.raw`{"kind":"opening","text":"Read\nthis \(x=\theta\) now."}`,'Read\nthis '+String.raw`\(x=\theta\) now.`]
+  ];
+  for(const [raw,expected] of fixtures) {
+    const f=await setup({fetcher:async()=>finalResponse(raw)});
+    assert.equal(cardAt(await f.act('start')).text,expected);assert.equal(f.calls.length,1);
+  }
+});

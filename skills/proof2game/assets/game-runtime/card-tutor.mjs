@@ -56,17 +56,39 @@ export function cardPrompt(game, manuscript, level, lesson, job, progress) {
   return instructions.filter(Boolean).join('\n')+'\n\nCONTEXT DATA:\n'+serialized;
 }
 
+// JSON also interprets the first letter of these TeX commands as a control escape.
+// Recognize complete control words only inside delimited mathematics.
+const ambiguousMathCommands = new Set((
+  'backepsilon backprime backsim backsimeq backslash bar barwedge begin beta beth between bf '+
+  'big bigg bigl bigr bigm biggl biggr biggm bigcap bigcup bigcirc bigodot bigoplus bigotimes bigvee bigwedge '+
+  'binom blacklozenge blacksquare blacktriangle blacktriangledown boldsymbol bot bowtie boxdot boxed boxtimes brace braket breve bullet '+
+  'fallingdotseq fbox flat footnotesize forall frac frak frown '+
+  'nabla natural ne nearrow neg negmedspace negthinspace neq nequiv nexists ngeq ngtr ni nleftarrow nleq nless '+
+  'nmid nonumber normalfont normalsize not notag notin nparallel nrightarrow nsim nsubseteq nsupseteq nu nwarrow '+
+  'rangle rbrace rbrack rceil ref rfloor rgroup rho right rightarrow rightarrowtail rightharpoondown rightharpoonup '+
+  'rightleftarrows rightleftharpoons rightrightarrows rightsquigarrow rightthreetimes risingdotseq rm root rule rvert rVert '+
+  'tag tan tanh tau tbinom text textbf textit textmd textnormal textrm textsc textsf textstyle texttt textup '+
+  'tfrac therefore theta thickapprox thicksim thinspace tilde times tiny to top triangle triangledown triangleleft triangleright'
+).split(' '));
+
+function repairCardText(value) {
+  // Work on the raw JSON string so already doubled backslashes and Unicode escapes
+  // remain distinguishable from a literal TeX command or an intentional newline.
+  const mathSpans = /(?<!\\)\$\$[\s\S]*?\$\$|(?<!\\)\$(?!\$)(?:\\[\s\S]|[^\\$])*?(?<!\\)\$|\\{1,2}\([\s\S]*?\\{1,2}\)|\\{1,2}\[[\s\S]*?\\{1,2}\]|\\{1,2}begin\{(align(?:at)?\*?|aligned(?:at)?|flalign\*?|equation\*?|gather\*?|gathered|multline\*?|split|cases|[bpvBV]?matrix)\}[\s\S]*?\\{1,2}end\{\1\}/g;
+  const mathFixed = value.replace(mathSpans, math => math.replace(/\\(\\|[bfnrt][A-Za-z]+)/g,
+    (raw, command) => ambiguousMathCommands.has(command) ? '\\'+raw : raw));
+  // Recover unambiguous literal TeX (including \( and \)) while preserving all
+  // standard JSON escapes even when followed immediately by ordinary prose.
+  return mathFixed.replace(/\\(\\|["/bfnrt]|u[\da-fA-F]{4}|[^\s])/g,
+    (raw, escape) => /^(?:[\\"/bfnrt]|u[\da-fA-F]{4})$/.test(escape) ? raw : '\\'+raw);
+}
+
 function parseCard(raw, action, original, language) {
   const json = raw.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i,'$1');
+  const repaired = json.replace(/("text"\s*:\s*)("(?:\\[\s\S]|[^"\\])*")/g,
+    (_, field, value) => field + repairCardText(value));
   let result;
-  try { result = JSON.parse(json); } catch { /* DeepSeek may put literal TeX into its JSON string. */ }
-  if (!result || typeof result.text === 'string' && /[\u0008\u000c]/.test(result.text)) {
-    // Repair the text value only. Preserve valid JSON escapes, escaped quotes and every other field.
-    const repaired = json.replace(/("text"\s*:\s*)("(?:\\[\s\S]|[^"\\])*")/g, (_, field, value) =>
-      field + value.replace(/\\(\\|["/]|u[\da-fA-F]{4}|[A-Za-z]+|[^\s])/g, (raw, command) =>
-        /^(?:[\\"/bfnrt]|u[\da-fA-F]{4})$/.test(command) ? raw : '\\'+raw));
-    try { result = JSON.parse(repaired); } catch {return null;}
-  }
+  try { result = JSON.parse(repaired); } catch {return null;}
   const allowed = allowedKinds(action,original);
   if (!result || !allowed.includes(result.kind) || Object.keys(result).some(key => !['kind','text'].includes(key)) ||
       typeof result.text !== 'string' || !result.text.trim() || result.text.length > 30000) return null;
