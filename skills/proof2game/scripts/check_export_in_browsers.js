@@ -19,6 +19,8 @@ async function check(browserType, device) {
   const pageErrors = [], unexpected = [], failedRequests = [];
   const requests = {verification:0, guide:0, chat:0, preflight:0};
   let rejectPrediction=false, holdChat=null;
+  const reuseQuestion='Using the entries already visible on the blackboard, explain in one sentence why a later statement can impose x ≥ 0 without changing the general convention. Please leave the blackboard unchanged for this turn.';
+  let reuseRepairs=0;
   const terms=Array.from({length:5},(_,i)=>String.raw`\underbrace{(a_{`+i+'}+b_{'+i+'}+c_{'+i+'}+d_{'+i+'})^2}_{T_{'+i+'}}');
   const wideFormula=[String.raw`\[`,String.raw`\begin{aligned}`,'S &= '+terms.join('\n+\n'),String.raw`\ge0`,String.raw`\end{aligned}`,String.raw`\]`].join('\n');
 
@@ -77,7 +79,7 @@ async function check(browserType, device) {
             requests.guide++;
             const detail=/^Explain term (\d)/.exec(context.player_message||'');
             const addition=/^Consider another real input, (\d+)/.exec(context.player_message||'');
-            const reuse=detail || ['Please explain this convention.','Explain the last relation again.','Use just the formula on the board.'].includes(context.player_message);
+            const reuse=detail || ['Please explain this convention.',reuseQuestion,'Use just the formula on the board.'].includes(context.player_message);
             const closing=context.action==='predict'||context.player_message==='Use just the formula on the board.';
             const math=(context.action==='start'?wideFormula:String.raw`\[(x-`+requests.guide+String.raw`)^2\ge0\]`)+(context.level.id==='main'?' '+String.raw`\ref{ms:main}`:'');
             Object.assign(reply,{phase:closing?'goal_confirmation':'step',
@@ -87,6 +89,15 @@ async function check(browserType, device) {
                 context.player_message==='Use just the formula on the board.'?'Use the expression already shown.':'The same sign rule applies to this term.',
               step_goal:closing?'I have understood this level.':'I understand the convention '+requests.guide+'.',
               predicted_question:'Why does this hold in round '+requests.guide+'?'});
+            if(context.player_message===reuseQuestion){
+              if(body.messages.length===1)reply.message='The convention is general. A statement can restrict it. Other statements need not follow it.';
+              else{
+                reuseRepairs++;
+                reply.message='A later statement may impose \\[x\\ge0\\] as a local hypothesis while the general convention still permits every real number.';
+                reply.phase='goal_confirmation';
+                reply.understanding={kind:'confirm',scope:'level',level_id:context.level.id,description:'Invented by the rewrite',quote:'not a player confirmation'};
+              }
+            }
           }
           content = JSON.stringify(reply);
         }
@@ -347,8 +358,13 @@ async function check(browserType, device) {
     await forward.tap();await expect(entries).toHaveCount(7);
     await paper.evaluate(node=>{node.scrollTop=52;});
     const sharedReading=await scrollTop();
-    await input.fill('Explain the last relation again.');await guide.locator('#send-message').tap();
+    await input.fill(reuseQuestion);await guide.locator('#send-message').tap();
     await expect(speech).toBeVisible();await expect(entries).toHaveCount(7);
+    await expect(speech).toContainText('the general convention still permits every real number');
+    await expect(speech.locator('.katex')).toHaveCount(1);
+    assert.equal(reuseRepairs,1);
+    const latest=await page.evaluate(async()=>(await window.proof2gameBrowser.request('/api/game')).progress.levels.setting);
+    assert.equal(latest.phase,'step');assert.equal(latest.understanding?.length||0,0);
     assert.equal(await scrollTop(),sharedReading,'another round on the same writing keeps its vertical position');
     assert.deepEqual(await entries.allTextContents(),activeEntries);
     stage = 'Restore a Chat draft after a map visit';

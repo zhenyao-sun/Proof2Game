@@ -46,7 +46,7 @@ async function finishTutorTurn(messages, first, ask, report, signal) {
     }
     if (attempt === 0) {
       signal.throwIfAborted();
-      messages.push({role:'user', content:'The last response was empty or invalid JSON. Return the final answer to the original request as one nonempty JSON object matching the supplied schema. Escape all LaTeX backslashes as JSON requires. Do not call tools or invent player confirmations.'});
+      messages.push({role:'user', content:'The last response was empty or invalid JSON. Follow the most recent requested JSON schema and return one nonempty JSON object. Escape all LaTeX backslashes as JSON requires. Do not call tools or invent player confirmations.'});
       choice = await ask(messages, false);
     }
   }
@@ -290,6 +290,7 @@ const guideWriting={
   step_goal:{type:'string',description:'A brief first-person response confirming this point, or completing the level on a closing board.'},
   predicted_question:{type:'string',description:'The question or feedback this player is most likely to have about this point.'}
 };
+const writingSchema={type:'object',properties:guideWriting,required:Object.keys(guideWriting),additionalProperties:false};
 const passageFields={...guideWriting,phase:{type:'string',enum:['step','goal_confirmation']}};
 function guideSpace(){
   const shortSide=Math.min(globalThis.innerWidth||768,globalThis.innerHeight||768);
@@ -300,16 +301,29 @@ function proseOnly(text){
   return text.replace(/\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\]|\$\$[\s\S]*?\$\$|\$[^$\n]*?\$/g,
     run=>' x '+[...run.matchAll(/\\(?:text|mbox)\{([^{}]*)\}/g)].map(match=>match[1]).join(' ')+' ');
 }
+function formatGuideWriting(answer,opening){
+  // Providers sometimes use null or an empty string to mean no new writing.
+  if(!opening&&(answer.board===null||typeof answer.board==='string'&&['','[]'].includes(answer.board.trim())))answer.board=[];
+  if(typeof answer.message!=='string')return;
+  answer.message=answer.message.replace(/\\\[([^\n]*?)\\\]|\$\$([^\n]*?)\$\$/g,(display,bracket,dollar,offset,source)=>{
+    const math=(bracket??dollar).trim(),end=source.indexOf('\n',offset+display.length);
+    const prose=source.slice(source.lastIndexOf('\n',offset-1)+1,offset)+source.slice(offset+display.length,end<0?source.length:end);
+    // A short expression embedded in speech is inline math. A standalone display still belongs on the board.
+    return math&&math.length<=80&&!/\\\\|\\(?:begin|tag|label)\b/.test(math)&&/\p{L}/u.test(prose)?'\\('+math+'\\)':display;
+  });
+}
 function guideWritingIssue(answer,space,language,opening){
   const locale=language===CHINESE?'zh':'en';
   const words=new Intl.Segmenter(locale,{granularity:'word'});
   const countWords=text=>[...words.segment(text)].filter(part=>part.isWordLike).length;
   if(!validBoard(answer.board)||opening&&!answer.board.length)
     return 'Use an array of mathematical items with kind main or side and a math string. The first board needs at least one mathematical item. A later round may return [].';
-  const speech=proseOnly(answer.message).trim();
-  const sentences=[...new Intl.Segmenter(locale,{granularity:'sentence'}).segment(speech)];
+  if(['message','step_goal','predicted_question'].some(key=>typeof answer[key]!=='string'||!answer[key].trim()))
+    return 'Include a nonempty spoken message, first-person step_goal and predicted_question.';
+  const speech=proseOnly(answer.message).replace(/\s+/g,' ').trim();
+  const sentences=[...new Intl.Segmenter(locale,{granularity:'sentence'}).segment(speech)].filter(part=>countWords(part.segment)>0);
   const list=/^\s*(?:#{1,6}\s|(?:\d+[.)]|[-*•])\s)/m;
-  if(sentences.length>2||countWords(speech)>space.words||list.test(answer.message)||/\\\[|\$\$|\n\s*\n/.test(answer.message))
+  if(sentences.length>2||countWords(speech)>space.words||list.test(answer.message)||/\\\[|\$\$/.test(answer.message))
     return 'Put one or two short spoken sentences in message. Put display mathematics on the board.';
   for(const {math} of answer.board){
     const written=proseOnly(math).trim(),rows=written.split(/\n+/).filter(line=>line.trim());
@@ -535,7 +549,7 @@ async function askTutor(next,level,action,message,control={},mode='guide',{prepa
       if(action==='understand')delete answer.understanding;
       if(Object.keys(answer).some(key=>!Object.hasOwn(turnSchema.properties,key)))fail('Unexpected tutor response field.');
       const u=action==='understand'?{kind:'none',scope:'passage',description:'',quote:'',level_id:null}:answer.understanding;
-      if(typeof answer.message!=='string'||!answer.message.trim()||!u||Object.keys(u).some(key=>!['kind','scope','description','quote','level_id'].includes(key))||!['none','confirm','correct'].includes(u.kind)||!['partial','passage','level'].includes(u.scope)||typeof u.description!=='string'||typeof u.quote!=='string'||u.description.length>30000||u.quote.length>30000||(!regular&&(typeof answer.predicted_question!=='string'||!answer.predicted_question.trim()||typeof answer.step_goal!=='string'||!answer.step_goal.trim()||!['step','goal_confirmation'].includes(answer.phase))))fail('Invalid structured tutor response. Your progress is unchanged.');
+      if(regular&&(typeof answer.message!=='string'||!answer.message.trim())||!u||Object.keys(u).some(key=>!['kind','scope','description','quote','level_id'].includes(key))||!['none','confirm','correct'].includes(u.kind)||!['partial','passage','level'].includes(u.scope)||typeof u.description!=='string'||typeof u.quote!=='string'||u.description.length>30000||u.quote.length>30000||!regular&&!['step','goal_confirmation'].includes(answer.phase))fail('Invalid structured tutor response. Your progress is unchanged.');
       if(u.kind!=='none'&&(!byId.has(u.level_id)||action!=='message'||!message||!u.quote.trim()||!message.includes(u.quote)||!u.description.trim()))fail('Confirmation is not bound to the current player message.');
       if(u.kind==='none'&&(u.quote||u.description||u.level_id!==null))fail('Unconfirmed response contains confirmation evidence.');
       return u;
@@ -545,20 +559,24 @@ async function askTutor(next,level,action,message,control={},mode='guide',{prepa
       const space=guideSpace(),language=languageOf(next);
       const history=next.levels[level.id],previousBoard=visibleBoard(history);
       const opening=!history?.messages.some(m=>m.role==='assistant');
+      formatGuideWriting(answer,opening);
       const issue=guideWritingIssue(answer,space,language,opening);
       if(issue){
         // A rewrite can change the teaching text, never the player's evidence or the phase.
         signal.throwIfAborted();
-        const draft=answer;
-        messages.push({role:'assistant',content:JSON.stringify(draft)},
-          {role:'user',content:'Rewrite this same Guide turn once. '+issue+' Choose a single mathematical point, preserve its meaning and produce only the four writing fields as JSON: board, message, step_goal, predicted_question. Keep the original phase and confirmation scope. Do not call tools.'});
+        const draftWriting=Object.fromEntries(Object.keys(guideWriting).map(key=>[key,answer[key]]));
+        messages.push({role:'assistant',content:JSON.stringify(draftWriting)},
+          {role:'user',content:'Rewrite the teaching text for this same turn. '+issue+
+            ' Preserve the mathematics and respond to the player’s specific request in the selected language. When existing writing suffices, use board: []. '+
+            'Use inline LaTeX for short notation within a sentence. Return only the four writing fields. The game already holds phase and understanding. Omit both. Do not call tools.'+
+            '\nWriting schema: '+JSON.stringify(writingSchema)});
         const rewrite=await finishTutorTurn(messages,await ask(messages,false),ask,report,signal);
-        if(Object.keys(rewrite).some(key=>!Object.hasOwn(guideWriting,key))||
-           Object.keys(guideWriting).some(key=>key==='board'?!Array.isArray(rewrite.board):typeof rewrite[key]!=='string'||!rewrite[key].trim()))
-          fail('The tutor could not separate the board and explanation. Please retry.',502);
-        answer={...draft,...rewrite};
+        // Read only these four keys. Echoed control fields cannot change the validated decision or player evidence.
+        for(const key of Object.keys(guideWriting))if(Object.hasOwn(rewrite,key))answer[key]=rewrite[key];
+        formatGuideWriting(answer,opening);
         if(guideWritingIssue(answer,space,language,opening))fail('The tutor could not fit one mathematical point and a short explanation. Please retry.',502);
       }
+      answer.message=answer.message.trim().replace(/\n\s*\n/g,' ');
       const written=new Set(previousBoard.map(item=>item.math.trim()));
       answer.board=answer.board.filter(({math})=>{
         const text=math.trim();if(written.has(text))return false;

@@ -81,6 +81,11 @@ async function main() {
     if(await entries.count()!==firstItems.length||await board.textContent()!==opening||await speech.isVisible())throw new Error();
     await page.locator('#round-forward').click();
     if(await entries.count()!==secondItems.length||!await speech.isVisible())throw new Error();
+    stage = 'receive a typed follow-up using the existing board';
+    await page.locator('#round-forward').click();
+    await page.locator('#chat-input').fill('Using the mathematics already visible here, explain one point in a single sentence. Please leave the blackboard unchanged.');
+    await page.locator('#send-message').click();await speech.waitFor();
+    if(!(await speech.innerText()).trim()||JSON.stringify(await entries.locator('.board-math').allTextContents())!==JSON.stringify(secondItems))throw new Error();
     stage = 'receive text Chat response';
     await page.locator('#mobile-chat').click();
     await page.locator('#chat-input').fill('Can you draw the relation in this example? Please explain it briefly in words.');
@@ -97,7 +102,7 @@ async function main() {
     const result=restored || await page.evaluate(async()=>({verified:window.proof2gameBrowser.connection().authenticated,
       save:await window.proof2gameBrowser.request('/api/save/export')}));
     const lesson=result.save.progress.levels[game.levels[0].id];
-    if (!result.verified || lesson?.messages.filter(m=>m.role==='assistant'&&Array.isArray(m.board)&&m.content?.trim()).length<2 ||
+    if (!result.verified || lesson?.messages.filter(m=>m.role==='assistant'&&Array.isArray(m.board)&&m.content?.trim()).length<3 ||
         !lesson?.messages.some(m=>m.board?.some(item=>['main','side'].includes(item.kind)&&item.math.trim())) ||
         !lesson.chat?.messages.some(m=>m.role==='assistant') || JSON.stringify(result.save).includes(key) ||
         credentialLeak || !checks.verification || !checks.guide || !checks.chat || !statuses.includes(200)) throw new Error();

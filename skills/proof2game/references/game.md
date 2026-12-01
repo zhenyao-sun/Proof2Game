@@ -51,7 +51,7 @@ snapshot. Correct a translation-only defect in the game translation.
 
 Serve the exported directory on loopback and exercise the player-facing site, including under a repository subpath. Check the public paper’s original title, authors and exact version. Open the English map without a key, focus the next house, and verify that entering it opens AI Connection. Confirm that the official application link opens separately.
 
-Use a real DeepSeek key in a local browser to verify the connection and receive two Guide rounds and a Regular chat reply. Check the direct requests to the official DeepSeek host and the configured model. The player’s account pays for this usage. Reload to verify that the key stays verified and messages return. Check that the site and downloaded save contain no key. With Playwright and its WebKit browser installed, the opt-in check runs from the package checkout:
+Use a real DeepSeek key in a local browser to verify the connection and receive a Guide opening, a suggested-question reply, a typed follow-up and a Regular chat reply. For the typed follow-up, ask for a single spoken sentence on the existing board and check that its items stay in place. Check the direct requests to the official DeepSeek host and the configured model. The player’s account pays for this usage. Reload to verify that the key stays verified and messages return. Check that the site and downloaded save contain no key. With Playwright and its WebKit browser installed, the opt-in check runs from the package checkout:
 
 ```sh
 node skills/proof2game/scripts/check_live_tutor.js "$OUTPUT/game-site"

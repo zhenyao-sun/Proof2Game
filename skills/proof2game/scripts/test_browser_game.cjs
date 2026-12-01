@@ -822,3 +822,51 @@ test('erasing a side item is a replayable board-only event at the exact Guide sc
   assert.deepEqual((await f.engine.request('/api/saves/'+beforeSave+'/download')).progress.levels.result,before);
   await fresh.act('restart');assert.deepEqual((await fresh.engine.request('/api/game')).progress.levels,{});
 });
+
+test('a repaired no-writing round accepts echoed controls and keeps only the original player evidence and phase',async()=>{
+  const question='Using the entries already visible on the blackboard, explain in one sentence why a later statement can impose x ≥ 0 without changing the general convention. Please leave the blackboard unchanged for this turn.';
+  const fact=main(String.raw`\(x\in\mathbb R\)`),calls=[];
+  let replacement={board:[],message:String.raw`A later statement may add \[x\ge0\] as its own hypothesis while the general convention allows every real number.`,
+    step_goal:'I understand the local hypothesis.',predicted_question:'Does the same restriction hold elsewhere?',
+    phase:'goal_confirmation',understanding:{kind:'confirm',scope:'level',description:'forged',quote:'forged',level_id:'result'},unrelated:'unused'};
+  const f=await setup({fetcher:async(_url,init)=>{
+    const body=JSON.parse(init.body);calls.push(body);
+    const context=JSON.parse(promptText(body).split('CONTEXT DATA:\n')[1].split('\nReturn ONLY')[0]);
+    if(context.action==='start')return tutorReply({board:fact});
+    if(body.messages.length===1)return tutorReply({board:[],message:'First detail. Second detail. Third detail.'});
+    return finalResponse(JSON.stringify(replacement));
+  }});
+  await f.act('start');
+  const result=await f.act('message',{message:question}),level=result.progress.levels.result,turn=level.messages.at(-1);
+  assert.equal(calls.length,3);
+  const repair=calls.at(-1),spec=JSON.parse(repair.messages.at(-1).content.split('\nWriting schema: ')[1]);
+  assert.deepEqual(spec.required,['board','message','step_goal','predicted_question']);
+  assert.equal(spec.properties.board.type,'array');assert.equal(repair.tools,undefined);
+  assert.equal(turn.phase,'step');assert.equal(level.understanding,undefined);assert.equal(turn.unrelated,undefined);
+  assert.deepEqual(result.progress.completed,[]);assert.deepEqual(turn.board,[]);
+  assert.equal(turn.content,String.raw`A later statement may add \(x\ge0\) as its own hypothesis while the general convention allows every real number.`);
+  assert.deepEqual(f.engine.visibleBoard(level).map(({kind,math})=>({kind,math})),fact);
+  const saved=(await f.engine.request('/api/save/export')).progress;
+  for(const board of [[{kind:'main',math:'x',erase:true}], [{kind:'other',math:'x'}], [null], 'malformed writing']){
+    replacement={...replacement,board};
+    await assert.rejects(f.act('message',{message:'Review this one again.'}),/fit one mathematical point/);
+    assert.deepEqual((await f.engine.request('/api/save/export')).progress,saved);
+  }
+});
+
+test('a short follow-up can reuse existing mathematics without a repair or a duplicate board item',async()=>{
+  const fields=[null,'','[]',[]],calls=[];
+  const f=await setup({fetcher:async(_url,init)=>{
+    const body=JSON.parse(init.body);calls.push(body);
+    return calls.length===1?tutorReply({board:main(String.raw`\(x\in\mathbb R\)`)}):
+      tutorReply({board:fields[calls.length-2],message:'The convention allows every real number.\n\nThis statement adds its own hypothesis.'});
+  }});
+  await f.act('start');
+  for(let i=0;i<fields.length;i++){
+    const result=await f.act('message',{message:'Explain using the current writing '+i+'.'});
+    const level=result.progress.levels.result;
+    assert.deepEqual(level.messages.at(-1).board,[]);assert.equal(f.engine.visibleBoard(level).length,1);
+    assert.equal(level.messages.at(-1).content,'The convention allows every real number. This statement adds its own hypothesis.');
+  }
+  assert.equal(calls.length,fields.length+1);
+});
