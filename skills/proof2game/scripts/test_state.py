@@ -1095,6 +1095,34 @@ class Ledger(unittest.TestCase):
         self.assertIsNone(self.action(role="fixer")["waiting"])
         self.assertEqual(self.action(role="fixer")["order"], issue_ids)
 
+    def test_batch_groups_preserve_accepted_evidence_order_and_source_waits(self):
+        self.init(kind="public")
+        self.change("advance")
+        setting = self.action(component="setting")
+        self.result(setting, "nonpass", issue="Synthetic scope defect", location="Setting")
+        for _ in range(3):
+            self.result(self.action(component="main"), "pass")
+        self.result(self.action(component="main"), "waiting-source", required=True,
+                    source="study", location="Missing theorem")
+        batch = self.bind(self.action(role="batcher"))
+        issue_id = setting["token"]
+        original = {"id": issue_id, **batch["issues"][issue_id]}
+        group = {"relationship": "Clarify the scope of the setting.",
+                 "issue_ids": [issue_id], "findings": [original]}
+        waits = batch["pending_source_tokens"]
+        self.assertEqual(len(waits), 1)
+        with self.assertRaisesRegex(state.Rejected, "changed accepted finding evidence"):
+            self.result(batch, "complete", issue_ids=[issue_id],
+                        groups=[{**group, "findings": [{**original, "location": "Changed"}]}])
+        with self.assertRaisesRegex(state.Rejected, "match the complete issue order"):
+            self.result(batch, "complete", issue_ids=[issue_id], groups=[group, group])
+        with self.assertRaisesRegex(state.Rejected, "preserve pending source tokens"):
+            self.result(batch, "complete", issue_ids=[issue_id], groups=[group], pending_source_tokens=[])
+        self.result(batch, "complete", issue_ids=[issue_id], groups=[group], pending_source_tokens=waits)
+        fixer = self.action(role="fixer")
+        self.assertEqual(fixer["issues"], batch["issues"])
+        self.assertEqual(fixer["waiting"]["tokens"], waits)
+
     def test_waiting_fixer_progress_cannot_modify_round(self):
         self.init()
         self.change("advance")

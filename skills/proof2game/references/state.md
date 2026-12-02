@@ -94,8 +94,14 @@ When several distinct current Reviewer gates have returned, `scripts/review_disp
   A pass after a required wait must cite the resolved reference ID and original SHA-256 with physical pages.
   An `unavailable` response leaves a Reviewer or Fixer source wait in place. An explicit optional waiver
   can resume the gate and is reusable while the same work remains optional.
-- Batcher returns `issue_ids`, a lossless ordered list of the entire batch. The runtime
-  queues one serial Fixer after the batch. A Fixer action with `waiting.kind: reviewer-sources`
+- Batcher returns `issue_ids`, a lossless ordered list of the entire batch. Include
+  `groups` in a structured handoff. Each group supplies a nonempty `relationship`
+  and its ordered `issue_ids`; the combined groups must match the full order.
+  The ledger holds the accepted findings. If the receipt also copies them in a
+  group's `findings` array, each object must be the exact accepted issue record
+  with its `id` added, in group order. Any supplied `pending_source_tokens` must
+  match the assignment. The runtime queues one serial Fixer after the batch.
+  A Fixer action with `waiting.kind: reviewer-sources`
   cannot bind or accept progress. Use one of `waiting.tokens` to resolve the corresponding Reviewer
   source. Arrival reopens the original review, and a changed set of finding IDs requires a new Batcher handoff.
   `fixer-progress` and Fixer results take optional `issues`, a map from issue ID to

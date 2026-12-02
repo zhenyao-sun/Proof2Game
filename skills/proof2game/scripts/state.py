@@ -289,6 +289,24 @@ def queue_fixer(state, waits):
                 waiting={"kind": "reviewer-sources", "tokens": waits} if waits else None)
 
 
+def validate_batch_groups(groups, issue_ids, issues):
+    require(isinstance(groups, list), "batch groups must be a list")
+    grouped_ids = []
+    for group in groups:
+        require(isinstance(group, dict), "batch group must be an object")
+        relationship = group.get("relationship")
+        require(isinstance(relationship, str) and relationship.strip(), "batch group needs a repair relationship")
+        members = group.get("issue_ids")
+        require(isinstance(members, list) and members and
+                all(isinstance(key, str) and key in issues for key in members),
+                "batch group must name accepted issues")
+        grouped_ids.extend(members)
+        if "findings" in group:
+            originals = [{"id": key, **issues[key]} for key in members]
+            require(group["findings"] == originals, "batch group changed accepted finding evidence")
+    require(grouped_ids == issue_ids, "batch groups must match the complete issue order")
+
+
 def advance_review(state):
     add_reviews(state)
     actions = state["actions"]
@@ -809,6 +827,11 @@ def result(task, state, request):
         ordered_issues = request.get("issue_ids")
         require(isinstance(ordered_issues, list) and len(ordered_issues) == len(current["issues"])
                 and set(ordered_issues) == set(current["issues"]), "batch must preserve every issue")
+        if "groups" in request:
+            validate_batch_groups(request["groups"], ordered_issues, current["issues"])
+        if "pending_source_tokens" in request:
+            require(request["pending_source_tokens"] == action["pending_source_tokens"],
+                    "batch must preserve pending source tokens")
         current["batch"] = ordered_issues
         queue_fixer(state, list(state["actions"]))
     elif role == "fixer":
