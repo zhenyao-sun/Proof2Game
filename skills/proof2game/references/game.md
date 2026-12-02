@@ -32,7 +32,10 @@ snapshot. Correct a translation-only defect in the game translation.
    original target paper as that exact version before verifying a citation to
    it. Record the verified DOI of the selected edition when available. Use a
    stable official HTTPS record for an exact version without a DOI.
-4. For a public paper, create a paper metadata JSON object with `title`,
+4. Prepare [the reference transcriptions](#transcribe-the-reference-pdfs) for
+   all cited versions before export. Reuse an existing checked transcript
+   when the exact PDF and Markdown still match its binding.
+5. For a public paper, create a paper metadata JSON object with `title`,
    `authors` (a list), `version`, and `sha256` (the preserved original PDF or
    manuscript hash in its target record). Read the title and author credit
    from the original and use the exact version that was reviewed.
@@ -47,6 +50,34 @@ snapshot. Correct a translation-only defect in the game translation.
    when there are no external citations. The browser tutor uses
    `deepseek-flash` for main and branch cards.
 
+## Transcribe the reference PDFs
+
+Give a `gpt-6.1-terra / high` worker the exact local PDF and its cited
+locations. Divide long PDFs into physical page ranges when needed. Have the
+worker render every physical page and read each page image to transcribe it.
+Count a page only after Terra has seen and transcribed it. Check the cited
+equations, statements and their assumptions in the PDF. Preserve the original wording,
+headings, reading order, mathematical notation, numbering, footnotes and
+figure captions. Put `<!-- page: 1 -->`, `<!-- page: 2 -->` and so on on their
+own lines before every physical page. Use `<!-- blank page -->` for an actual
+blank page, `[unclear]` for irrecoverable text and `<!-- draft page -->` for a
+page awaiting transcription or review. Package the checked image transcriptions.
+
+Once the transcript is checked, install it beside the original and bind its
+bytes to the PDF. For the usual `original.pdf`, the command writes
+`original.md` and `original.ocr.json`.
+
+```sh
+python3 "$SKILL/scripts/reference_ocr.py" "$REFERENCE/source.json" "$WORK/checked.md"
+```
+
+The exporter puts each transcript at `references/<citation-key>.md` in the
+game. The manifest verifies the file's bytes. The tutor receives short
+excerpts with physical page numbers and editions, using the branch topic,
+rewrite feedback, current card and active level to locate relevant text.
+The bibliography provides links and locators. If an excerpt does not
+establish a specific claim, the tutor reports the missing evidence.
+
 ## Check delivery locally
 
 Serve the exported directory on loopback and exercise the player-facing site, including under a repository subpath. Check the public paper’s original title, authors and exact version. Open the English map without a key, focus the next house, and verify that entering it opens AI Connection. Confirm that the official application link opens separately.
@@ -57,9 +88,20 @@ Use a real DeepSeek key in the browser. Verify the key and generate an opening c
 node skills/proof2game/scripts/check_live_tutor.js "$OUTPUT/game-site"
 ```
 
-Check the exported site in portrait, using iPhone 15 as the phone layout reference. Exercise the map’s full-screen canvas, focal zoom, drag and two-tap house entry. Inspect Original and Card Canvas in both languages, including mixed prose and math, short inline formulas, local scrolling of oversized formulas, internal reference round trips and external citations.
+Check the exported site in portrait, using iPhone 15 as the phone layout reference. Inspect the map with the browser controls visible and with reduced browser chrome. Verify the brand and Settings at the top corners and progress and Continue at the bottom corners. Open Settings and check language, saves and connection. Exercise the full-screen canvas, focal zoom, drag and two-tap house entry. Inspect Original and Card Canvas in both languages, including mixed prose and math, short inline formulas, local scrolling of oversized formulas, internal reference round trips and external citations.
+
+On a game with references, use a question about a named definition or formula
+outside the active component. Inspect the tutor request for the exact edition,
+physical page and source text, and compare the generated card against the PDF.
+Test an absent locator and a rewrite with a different question. Verify that
+changed Markdown and incomplete page sequences are rejected by the exporter.
 
 On the main line and a branch, confirm individual cards and check the successor below. Rewrite a leaf with attached branches. Test multiple topics from one card, nested branches, the ordered outgoing goal menu and the return to the exact origin after a branch finishes. Drag vertically through the current column and horizontally between columns. Test typed input and Chinese IME composition with the mobile keyboard visible.
+
+Check the two rows of card actions on the right and compare the baseline of
+an overflowing inline formula with plain text on the same line. Test a short
+horizontal drag that snaps back, a successful drag that follows the pointer
+before settling, and a formula drag that leaves the column in place.
 
 Complete a level from each supported entry, the main finish card and Original. After progressing to a later level, revisit the earlier level and delete a main card with the two-click ×. Verify exact subtree pruning, a waiting predecessor or a fresh main opening, temporary locking of subsequent levels and recovery of their existing records on recompletion. Deleting a branch goal returns to the origin and preserves independent branches.
 
@@ -69,4 +111,8 @@ Exercise a failed generation, retained feedback, retry, a pending language switc
 
 After local acceptance, register the website directory and the exporter’s `artifact_sha256` with the delivery ledger and deliver it to the author. The author chooses whether and when to deploy. With authorization for a specific game, publish only the game website and share its HTTPS URL ending in a slash. Each site belongs to one original version and approved snapshot.
 
-Keep external reference PDFs and transcriptions, source bindings, approvals, review records, original uploads and player saves out of the site. Include bilingual game content and figures needed to play. Link to the DOI of the cited edition or its official HTTPS record with the verified locators.
+Include the checked Markdown transcriptions for the authorized audience.
+Confirm the reference text may be shared with that audience before
+publication. Keep the reference PDFs, source bindings, approvals, review
+records, original uploads and player saves outside the site. Link to the DOI
+of the cited edition or its official HTTPS record with verified locators.

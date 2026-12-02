@@ -2,9 +2,10 @@ import {createSaveStore, saveSummary} from './save-store.mjs';
 import {createConnections} from './ai-connection.mjs';
 import {createLevelTree} from './level-tree.mjs';
 import {MAIN, languages, newLesson, closed, tail, locate, queueCard, applyCard, prune, validLesson, completedPrefix} from './card-tree.mjs';
-import {cardPrompt, generateCard} from './card-tutor.mjs';
+import {tutorTurn, generateCard} from './card-tutor.mjs';
+import {referencePages} from './reference-evidence.mjs';
 
-export function createBrowserGame(sourceGame, fullManuscript, {storage=localStorage, fetcher=fetch, onMissingKey=()=>{}, onConnectionChange=()=>{}}={}) {
+export function createBrowserGame(sourceGame, fullManuscript, {storage=localStorage, fetcher=fetch, onMissingKey=()=>{}, onConnectionChange=()=>{}, references=new Map()}={}) {
 const game={...sourceGame};
 const MODEL=game.model, EFFORT=game.reasoning_effort;
 if(MODEL!=='deepseek-flash')throw new Error('The tutor requires deepseek-flash.');
@@ -189,7 +190,7 @@ function notify() {
     const {column,card} = locate(lesson,job.column,job.card);
     try {if (!column || languageOf(progress) !== job.language || levelStatus(progress,level.id) === 'hidden' ||
         (job.action === 'start' ? column.cards.length : !card || card !== tail(column) || closed(lesson,column)) ||
-        cardPrompt(game,fullManuscript,level,lesson,job,progress) !== fingerprint) discardPrepared();} catch {discardPrepared();}
+        tutorTurn(game,fullManuscript,level,lesson,job,progress,references).prompt !== fingerprint) discardPrepared();} catch {discardPrepared();}
   }
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('proof2game-progress',{detail:payload()}));
 }
@@ -221,7 +222,8 @@ function prepare(levelId,columnId = MAIN) {
   if (card?.kind === 'finish') return;
   const job = {action:card ? 'advance' : 'start',column:column.id,card:card?.id || null,message:'',language:languageOf(progress)};
   let fingerprint;
-  try {fingerprint = cardPrompt(game,fullManuscript,level,lesson,job,progress);} catch {discardPrepared();return;}
+  try {fingerprint = tutorTurn(game,fullManuscript,level,lesson,job,progress,references).prompt;} catch {discardPrepared();return;}
+  if(!fingerprint){discardPrepared();return;}
   if (prepared?.fingerprint === fingerprint) return;
   discardPrepared();
   const controller = new AbortController();
@@ -249,8 +251,10 @@ function runJob(levelId, jobId) {
     const {card} = locate(lesson,job.column,job.card);
     let reply;
     try {
-      const prompt = cardPrompt(game,fullManuscript,level,lesson,job,progress);
-      if (prepared?.fingerprint === prompt) {
+      const turn = tutorTurn(game,fullManuscript,level,lesson,job,progress,references);
+      const {prompt}=turn;
+      reply=turn.reply;
+      if (!reply && prepared?.fingerprint === prompt) {
         const preparation = prepared;
         prepared = null;
         const cancel = () => preparation.controller.abort();
@@ -408,7 +412,8 @@ export async function loadBrowserGame({fetcher=fetch,storage=localStorage,onMiss
   const entries=Object.entries(manifest.files);
   if(entries.length>2048||entries.reduce((sum,[,item])=>sum+item.size,0)>128*1024*1024)throw new Error('Game exceeds browser package limits.');
   for(const [file] of entries){
-    if(!/^(game\.json|snapshot\/[^?#%\\]+|translation\/zh\/[^?#%\\]+)$/.test(file)||file.split('/').some(part=>!part||part.startsWith('.')))throw new Error('Invalid game file path.');
+    if(!/^(game\.json|snapshot\/[^?#%\\]+|translation\/zh\/[^?#%\\]+|references\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.md)$/.test(file)||
+      file.split('/').some(part=>!part||part.startsWith('.')))throw new Error('Invalid game file path.');
   }
   for(let offset=0;offset<entries.length;offset+=6){
     const batch=await Promise.allSettled(entries.slice(offset,offset+6).map(async([file,record])=>{
@@ -423,5 +428,6 @@ export async function loadBrowserGame({fetcher=fetch,storage=localStorage,onMiss
   if(game.id!==manifest.game_id)throw new Error('Game does not match its manifest.');
   for(const [file,hash] of Object.entries(game.snapshot_files||{}))if(!files[file]||await checksum(files[file])!==hash)throw new Error('Unverified manuscript resource.');
   const manuscript=game.manuscript.files.map(file=>/\.(tex|sty|cls|def|cfg|clo|txt|md|bib)$/i.test(file)?{file,text:new TextDecoder().decode(files[file])}:{file,binary_resource:true});
-  return createBrowserGame(game,manuscript,{storage,fetcher,onMissingKey,onConnectionChange});
+  const references=referencePages(game,manifest,files);
+  return createBrowserGame(game,manuscript,{storage,fetcher,onMissingKey,onConnectionChange,references});
 }

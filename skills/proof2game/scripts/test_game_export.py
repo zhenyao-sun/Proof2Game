@@ -10,6 +10,7 @@ import unittest
 
 import game_developer as game
 import manuscript
+from state import verify_game_artifact
 
 
 ASSETS = Path(__file__).resolve().parents[1] / 'assets'
@@ -199,6 +200,23 @@ class GameExportTests(unittest.TestCase):
                      sha256=record['original_sha256'])
         bindings.write_text(json.dumps({'sources': [dict(good_source, doi='10.1234/abc'),
                                                       dict(good_source, citation_key='uncited')]}))
+        with self.assertRaisesRegex(game.Rejected, 'Missing Terra reference transcription'):
+            game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
+        source_record = self.root / 'source.json'
+        source_record.write_text(json.dumps(good_source))
+        draft = self.root / 'draft.md'
+        draft.write_text('<!-- page: 1 -->\nFirst page.\n')
+        with self.assertRaisesRegex(ValueError, 'every physical PDF page'):
+            game.reference_ocr.bind_transcript(source_record, draft)
+        draft.write_text('<!-- page: 1 -->\nFirst page.\n<!-- page: 2 -->\n<!-- draft page -->\nLemma 1.\n')
+        with self.assertRaisesRegex(ValueError, 'Finish the draft'):
+            game.reference_ocr.bind_transcript(source_record, draft)
+        draft.write_text('<!-- page: 1 -->\nFirst page.\n\n<!-- page: 2 -->\n**Lemma 1.** The synthetic conclusion follows.\n')
+        transcript, transcript_record = game.reference_ocr.bind_transcript(source_record, draft)
+        transcript.write_bytes(draft.read_bytes() + b'Modified.')
+        with self.assertRaisesRegex(game.Rejected, 'binding differs'):
+            game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
+        game.reference_ocr.bind_transcript(source_record, draft)
         page_result = game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
         self.assertEqual(page_result['approval_snapshot_digest'], record['snapshot_digest'])
         public_game = json.loads((site / 'game.json').read_bytes())
@@ -211,6 +229,11 @@ class GameExportTests(unittest.TestCase):
         self.assertEqual(public_game['references'][0]['source_url'], 'https://doi.org/10.1234/abc')
         self.assertEqual(game.reference_url(good_source), good_source['record_url'])
         self.assertEqual(public_game['references'][0]['locations'][0]['page'], 2)
+        self.assertEqual(public_game['reference_texts'], {
+            'fixture': dict(transcript_record, file='references/fixture.md')
+        })
+        self.assertEqual((site / 'references/fixture.md').read_bytes(), draft.read_bytes())
+        self.assertFalse((site / 'references/uncited.md').exists())
         self.assertFalse(any(site.rglob('*.pdf')))
         self.assertFalse((site / 'sources.json').exists())
         self.assertFalse((site / 'approval.json').exists())
@@ -231,6 +254,7 @@ class GameExportTests(unittest.TestCase):
         for name, entry in manifest['files'].items():
             data = (site / name).read_bytes()
             self.assertEqual(entry, {'size': len(data), 'sha256': game.sha(data)})
+        self.assertEqual(verify_game_artifact(site, self.approval.resolve(), record), page_result['artifact_sha256'])
 
         if os.environ.get('PROOF2GAME_CHECK_BROWSERS') == '1':
             subprocess.run(['node', Path(__file__).with_name('check_export_in_browsers.js'), site],

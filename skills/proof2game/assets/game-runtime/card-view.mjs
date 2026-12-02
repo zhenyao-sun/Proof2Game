@@ -3,6 +3,7 @@ import {MAIN, newLesson, closed, tail, directBranches, planarColumns} from './ca
 export function createCardView({$, engine, state, level, setLevel, accept, t, words, element, levelStatus, language, needsBrowserKey,
   notice, renderRich, renderOriginal, renderLevelHeading, focusReference, scheduleEquationCheck, flyToUnlockedHouse, discardReferenceForward}) {
   const dialog = $('level-dialog'), viewport = $('card-viewport'), list = $('card-list'), editor = $('card-input');
+  const preview = $('column-preview');
   const original = document.querySelector('.component-scroll'), menu = $('branch-menu');
   const views = new Map(), referenceViews = new Map();
   let referenceKey;
@@ -24,11 +25,11 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
     const v = view();
     return {panel:v.panel, column:v.column, anchor:v.anchor, reading:v.reading, offset:v.offsets[v.column]};
   }
-  function align(id, fromBottom = false) {
-    const body = [...list.children].find(node => node.dataset.card === id);
+  function align(id, fromBottom = false, pane = viewport, contents = list) {
+    const body = [...contents.children].find(node => node.dataset.card === id);
     if (!body) return;
-    const top = body.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop;
-    viewport.scrollTop = fromBottom ? Math.max(0, top + body.offsetHeight - viewport.clientHeight + 12) : Math.max(0, top - 8);
+    const top = body.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+    pane.scrollTop = fromBottom ? Math.max(0, top + body.offsetHeight - pane.clientHeight + 12) : Math.max(0, top - 8);
   }
   async function action(name, extras, id = level()) {
     const body = {action:name,level_id:id,...extras,request_id:crypto.randomUUID()};
@@ -56,8 +57,8 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
     prepKey = key; clearTimeout(preparing);
     preparing = setTimeout(() => {if (!document.hidden) engine.prepare(id,column);},650);
   }
-  function corner(name, label, glyph) {
-    const button = element('button','card-corner '+name,glyph);
+  function cardButton(name, label, glyph) {
+    const button = element('button','card-action '+name,glyph);
     button.type = 'button'; button.dataset.action = name; button.title = button.ariaLabel = label;
     return button;
   }
@@ -86,6 +87,28 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
       box.append(row);
     }
     box.hidden = !jobs.length;
+  }
+  function renderCards(contents,lesson,column,jobs,cards=column.cards) {
+    const last = tail(column), complete = closed(lesson,column);
+    for (const card of cards) {
+      const slot = element('li','card-slot'), article = element('article','learning-card');
+      const leaf = card === last && !complete;
+      slot.dataset.card = card.id; article.dataset.leaf = String(leaf); article.dataset.kind = card.kind;
+      const text = element('div','card-text math-content');
+      text.lang = card.language === '中文' ? 'zh-CN' : 'en';
+      renderRich(text,card.text,{macroLevelId:level(),board:true});
+      const actions = element('div','card-actions'), top = element('div','card-actions-row');
+      top.append(cardButton('delete',t('deleteCard'),'×'),cardButton('branch',t('branch'),'→'));
+      actions.append(top);
+      if (leaf) {
+        const bottom = element('div','card-actions-row');
+        const advance = cardButton('advance',t(card.kind === 'finish' ? 'finish' : 'advance'),'✓');
+        advance.disabled = jobs.some(job => ['advance','rewrite'].includes(job.action) && job.card === card.id && !job.error);
+        bottom.append(cardButton('rewrite',t('rewrite'),'↻'),advance);
+        actions.append(bottom);
+      }
+      article.append(text,actions);slot.append(article);contents.append(slot);
+    }
   }
   function render() {
     if (!dialog.open || !level() || !state()) return;
@@ -120,21 +143,7 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
       const oldScroll = viewport.scrollTop;
       list.replaceChildren();
       viewport.dataset.planarIndex = String(planarColumns(lesson).indexOf(column.id));
-      for (const card of column.cards) {
-        const slot = element('li','card-slot'), article = element('article','learning-card');
-        const leaf = card.id === end && !complete;
-        slot.dataset.card = card.id; article.dataset.leaf = String(leaf); article.dataset.kind = card.kind;
-        article.append(corner('delete',t('deleteCard'),'×'),corner('branch',t('branch'),'→'));
-        const text = element('div','card-text math-content');
-        text.lang = card.language === '中文' ? 'zh-CN' : 'en';
-        renderRich(text,card.text,{macroLevelId:id,board:true}); article.append(text);
-        if (leaf) {
-          const rewrite = corner('rewrite',t('rewrite'),'↻'), advance = corner('advance',t(card.kind === 'finish' ? 'finish' : 'advance'),'✓');
-          advance.disabled = jobs.some(job => ['advance','rewrite'].includes(job.action) && job.card === card.id && !job.error);
-          article.append(rewrite,advance);
-        }
-        slot.append(article); list.append(slot);
-      }
+      renderCards(list,lesson,column,jobs);
       setArmed(armed); viewport.scrollTop = oldScroll; paintKey = signature;
       renderTasks(jobs);
     }
@@ -160,21 +169,54 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
     const origin = record(level()).columns[view().column]?.origin;
     if (origin) showColumn(origin.column,origin.card);
   }
+  function renderBranchChoices(box,lesson,column,onSelect) {
+    for (const child of directBranches(lesson,column)) {
+      const button = element(onSelect?'button':'div','branch-target'), content = element('span','math-content');
+      renderRich(content,child.cards[0].text,{macroLevelId:level(),board:true});
+      // The whole goal is the menu selection. Its citations remain active on the actual goal card.
+      for (const link of content.querySelectorAll('a')) link.replaceWith(document.createTextNode(link.textContent));
+      if(onSelect){
+        button.type='button';button.dataset.column=child.id;
+        button.addEventListener('click',()=>onSelect(child));
+      }
+      button.append(content);
+      box.append(button);
+    }
+    if (!box.children.length) box.append(element('p','',t('noBranches')));
+  }
   function openBranches() {
     move++; setArmed(null);
     const lesson = record(level()), column = lesson.columns[view().column], box = $('branch-targets');
     box.replaceChildren();
-    for (const child of directBranches(lesson,column)) {
-      const button = element('button','branch-target'), content = element('span','math-content');
-      button.type='button'; button.dataset.column=child.id;
-      renderRich(content,child.cards[0].text,{macroLevelId:level(),board:true});
-      // The whole goal is the menu selection. Its citations remain active on the actual goal card.
-      for (const link of content.querySelectorAll('a')) link.replaceWith(document.createTextNode(link.textContent));
-      button.append(content); button.addEventListener('click',()=>{menu.close();showColumn(child.id,tail(child)?.id,true);});
-      box.append(button);
-    }
-    if (!box.children.length) box.append(element('p','',t('noBranches')));
+    renderBranchChoices(box,lesson,column,child=>{menu.close();showColumn(child.id,tail(child)?.id,true);});
     if(!menu.open) menu.showModal(); scheduleEquationCheck();
+  }
+  function prepareColumnPreview(direction) {
+    const id = level(), position = move, lesson = record(id), column = lesson.columns[view().column];
+    const origin = column.origin;
+    if (direction > 0 && !origin) return null;
+    preview.hidden=false;
+    preview.replaceChildren();
+    if(direction > 0){
+      const cards = element('ol','card-list');
+      const parent = lesson.columns[origin.column];
+      const anchor = parent.cards.findIndex(card=>card.id===origin.card);
+      const radius = Math.ceil(preview.clientHeight/46)+1;
+      preview.append(cards);
+      renderCards(cards,lesson,parent,[],parent.cards.slice(Math.max(0,anchor-radius),anchor+radius));
+      align(origin.card,false,preview,cards);
+    }else{
+      const choices = element('div','branch-preview');
+      renderBranchChoices(choices,lesson,column);
+      preview.append(element('h3','',t('branches')),choices);
+      preview.scrollTop=0;
+    }
+    for(const node of preview.querySelectorAll('[id]'))node.removeAttribute('id');
+    scheduleEquationCheck();
+    return () => {
+      if(!dialog.open || level()!==id || move!==position || view().panel!=='canvas')return;
+      if(direction>0)parentColumn();else openBranches();
+    };
   }
   function switchPanel(panel) {
     if (view().panel === panel) return;
@@ -206,6 +248,7 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
   }
   async function open(id,options={}) {
     if (!levelStatus().available.has(id)) {notice('global-error',t('lockedError'));return;}
+    notice('global-error','');
     if (needsBrowserKey()) {window.openProof2GameConnection({whenReady:()=>open(id,options)});return;}
     remember(); move++; setArmed(null); setLevel(id);
     const url = location.pathname+'?level='+encodeURIComponent(id)+(options.reference ? '&ref='+encodeURIComponent(options.reference) : '');
@@ -317,7 +360,7 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
     window.addEventListener('popstate',()=>navigate(true));
     window.addEventListener('pagehide',()=>clearTimeout(preparing));
     document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(preparing);prepKey=null;}else schedulePreparation();});
-    setupDrag(viewport,()=>{move++;setArmed(null);},parentColumn,openBranches);
+    setupDrag(viewport,preview,()=>{move++;setArmed(null);},prepareColumnPreview);
     viewport.addEventListener('wheel',()=>{move++;},{passive:true});
     function size() {
       const vv=window.visualViewport;
@@ -336,15 +379,27 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
   return {open,close,render,reset,initialize,navigate,schedulePreparation};
 }
 
-function setupDrag(viewport, moving, parent, branches) {
-  let drag, suppress=false;
+function setupDrag(viewport, preview, moving, preparePreview) {
+  let drag, settling=false, suppress=false;
+  const translate = offset => 'translateX('+offset+'px)';
+  function renderMotion(drag,offset) {
+    drag.offset = offset;
+    viewport.style.transform = translate(offset);
+    if(drag.commit)preview.style.transform = translate(offset-drag.direction*drag.width);
+  }
+  function clearMotion() {
+    viewport.style.transform='';
+    preview.style.transform='';
+    preview.hidden=true;
+    preview.replaceChildren();
+  }
   viewport.addEventListener('pointerdown',event=>{
-    if(event.button!==0 || !event.isPrimary)return;
+    if(event.button!==0 || !event.isPrimary || settling)return;
     suppress=false;
     if(event.target.closest('button'))return;
     const formula=event.target.closest('.equation-frame')?.firstElementChild;
     drag={id:event.pointerId,x:event.clientX,y:event.clientY,top:viewport.scrollTop,formula:formula?.scrollWidth>formula?.clientWidth+1 ? formula : null,
-      left:formula?.scrollLeft || 0,axis:null};
+      left:formula?.scrollLeft || 0,axis:null,start:event.timeStamp,width:viewport.clientWidth,offset:0};
   });
   viewport.addEventListener('pointermove',event=>{
     if (!drag || drag.id!==event.pointerId)return;
@@ -357,15 +412,43 @@ function setupDrag(viewport, moving, parent, branches) {
     event.preventDefault();
     if(drag.axis==='reading')viewport.scrollTop=drag.top-dy;
     if(drag.axis==='formula')drag.formula.scrollLeft=drag.left-dx;
+    if(drag.axis==='columns'){
+      const direction=Math.sign(dx) || drag.direction || 1;
+      if(direction!==drag.direction){
+        preview.hidden=true;
+        drag.direction=direction;drag.commit=preparePreview(direction);
+      }
+      const distance=drag.commit ? Math.min(Math.abs(dx),drag.width) : Math.min(48,Math.abs(dx)/3);
+      renderMotion(drag,direction*distance);
+    }
   });
-  viewport.addEventListener('pointerup',event=>{
-    if (!drag || drag.id!==event.pointerId)return;
+  function end(event,cancelled=false) {
+    if(!drag || drag.id!==event.pointerId)return;
     const previous=drag; drag=null;
     if(viewport.hasPointerCapture(event.pointerId))viewport.releasePointerCapture(event.pointerId);
-    const dx=event.clientX-previous.x;
-    if(previous.axis==='columns' && Math.abs(dx)>42) {if(dx>0)parent();else branches();}
-  });
-  viewport.addEventListener('pointercancel',()=>{drag=null;});
-  viewport.addEventListener('lostpointercapture',event=>{if(event.target===viewport && !viewport.hasPointerCapture(event.pointerId))drag=null;});
+    if(previous.axis!=='columns')return;
+    const distance=Math.abs(previous.offset), elapsed=Math.max(1,event.timeStamp-previous.start);
+    const commit=!cancelled && previous.commit && (distance>=Math.max(44,previous.width*.18) ||
+      (distance>=25 && distance/elapsed>.55));
+    const destination=commit ? previous.direction*previous.width : 0;
+    function finish(){
+      settling=false;
+      clearMotion();
+      if(commit)previous.commit();
+    }
+    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches || previous.offset===destination){finish();return;}
+    settling=true;
+    const options={duration:210,easing:'cubic-bezier(.2,.7,.3,1)'};
+    const animate=(element,from,to)=>element.animate([{transform:translate(from)},{transform:translate(to)}],options);
+    const animation=animate(viewport,previous.offset,destination);
+    if(previous.commit){
+      const previewOrigin=previous.direction*previous.width;
+      animate(preview,previous.offset-previewOrigin,destination-previewOrigin);
+    }
+    animation.finished.then(finish,finish);
+  }
+  viewport.addEventListener('pointerup',event=>end(event));
+  viewport.addEventListener('pointercancel',event=>end(event,true));
+  viewport.addEventListener('lostpointercapture',event=>{if(event.target===viewport && !viewport.hasPointerCapture(event.pointerId))end(event,true);});
   viewport.addEventListener('click',event=>{if(suppress && event.detail){suppress=false;event.preventDefault();event.stopImmediatePropagation();}},true);
 }

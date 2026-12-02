@@ -95,7 +95,9 @@ One Codex session coordinates the work. Each specialist takes a different part o
 
 Open the shared GitHub Pages link to enter the game directly in your browser. No Codex installation or local server is needed to play.
 
-You can explore the map and locate the next house immediately. To enter a level, open **AI Connection** and verify your DeepSeek API key. DeepSeek generates tutor cards and bills your account.
+You can explore the map and locate the next house immediately. To enter a level, open **Settings → AI Connection** and verify your DeepSeek API key. DeepSeek generates tutor cards and bills your account.
+
+New game exports include page-indexed Markdown transcriptions of their cited references. The tutor receives the relevant passages with the cited edition and page when answering a source question.
 
 The browser remembers your verified connection. You can change or clear the key in **AI Connection**. The browser sends the key only to DeepSeek. Save files contain your cards, branches, submitted questions and understanding records. Transfer a current-format save to the same manuscript snapshot on another device. The map, original text and card canvas stay upright in portrait and wide windows.
 
@@ -118,8 +120,8 @@ If you already have a verified release checkout, use it and let Proof2Game check
 ```sh
 proof2game_releases="$HOME/Library/Application Support/Proof2Game/releases"
 mkdir -p "$proof2game_releases"
-git clone --depth 1 --branch v0.7.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.7.0"
-python3 "$proof2game_releases/v0.7.0/skills/proof2game/scripts/release.py" verify
+git clone --depth 1 --branch v0.8.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.8.0"
+python3 "$proof2game_releases/v0.8.0/skills/proof2game/scripts/release.py" verify
 ```
 
 Load the skill at the `entrypoint` returned by the verifier. You can run the full guided workflow, ingest a reference PDF, verify an existing game script, or request a refactor. [Skill documentation](skills/proof2game/SKILL.md)
