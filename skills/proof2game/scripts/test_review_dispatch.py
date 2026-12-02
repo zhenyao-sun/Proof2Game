@@ -249,6 +249,8 @@ class ReviewDispatchTest(unittest.TestCase):
         self.assertEqual(variant.read_text(), rerun.stdout)
         self.assertIn(str(variant), rerun.stderr)
         self.assertIn(f"Return this link: [receipt.json](<{variant}>)", rerun.stderr)
+        self.assertIn(f"Return this receipt identifier: {variant.parent.name}/{variant.name} "
+                      f"(SHA-256 {hashlib.sha256(variant.read_bytes()).hexdigest()})", rerun.stderr)
         validate = next(line.removeprefix("Validate with: ") for line in rerun.stderr.splitlines()
                         if line.startswith("Validate with: "))
         self.assertEqual(shlex.split(validate), ["python3", "-m", "json.tool", str(variant)])

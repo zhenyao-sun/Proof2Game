@@ -253,6 +253,7 @@ receipt_path = pathlib.Path(sys.argv[1]).with_name('receipt.json')
 # The first valid canonical receipt must never change. An actual correction
 # gets a content-addressed sibling, preserving any previously linked evidence.
 encoded = (output + '\n').encode('utf-8')
+receipt_sha256 = hashlib.sha256(encoded).hexdigest()
 with receipt_path.with_name('.receipt.lock').open('a+b') as lock:
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
     try:
@@ -264,7 +265,7 @@ with receipt_path.with_name('.receipt.lock').open('a+b') as lock:
     except (FileNotFoundError, ValueError):
         first, old_valid = None, False
     if old_valid and first != encoded:
-        receipt_path = receipt_path.with_name('receipt.' + hashlib.sha256(encoded).hexdigest() + '.json')
+        receipt_path = receipt_path.with_name(f'receipt.{receipt_sha256}.json')
     if not receipt_path.exists() or receipt_path.read_bytes() != encoded:
         with tempfile.NamedTemporaryFile(mode='wb', prefix='.receipt-',
                                          dir=receipt_path.parent, delete=False) as pending:
@@ -288,6 +289,8 @@ with receipt_path.with_name('.receipt.lock').open('a+b') as lock:
 print('Saved receipt: ' + str(receipt_path), file=sys.stderr)
 print('Validate with: ' + shlex.join(['python3', '-m', 'json.tool', str(receipt_path)]), file=sys.stderr)
 print(f'Return this link: [receipt.json](<{receipt_path.absolute()}>)', file=sys.stderr)
+print(f'Return this receipt identifier: {receipt_path.parent.name}/{receipt_path.name} '
+      f'(SHA-256 {receipt_sha256})', file=sys.stderr)
 print(output)
 """
 
@@ -443,7 +446,7 @@ def worker_prompt(packet, path, packet_sha256):
         "Write one JSON object containing verdict, a nonempty English evidence string, and any gate-specific fields. "
         "Use pass for no substantive defect or nonpass for a defect. "
         "For nonpass, include issue and location as separate nonempty top-level strings. "
-        "Pass this object on stdin to the next command, running the supplied detached helper literally. The command saves exact binder JSON beside the packet and prints the saved receipt path, its validation command, and its Markdown link on stderr. The first valid receipt.json is immutable; a different valid correction gets a content-addressed receipt.<sha256>.json. Run the printed validation command, then copy the printed link into FINAL without changing its path. Never redirect stdout to a receipt or manually write or modify one. If a gate has already been accepted, report any later finding separately to the coordinator; never silently supersede the accepted gate. The command verifies the packet "
+        "Pass this object on stdin to the next command, running the supplied detached helper literally. The command saves exact binder JSON beside the packet and prints the saved receipt path, validation command, Markdown link and receipt identifier on stderr. The first valid receipt.json is immutable; a different valid correction gets a content-addressed receipt.<sha256>.json. Run the printed validation command, then copy the printed link and receipt identifier into FINAL exactly. Never redirect stdout to a receipt or manually write or modify one. If a gate has already been accepted, report any later finding separately to the coordinator; never silently supersede the accepted gate. The command verifies the packet "
         "and adds the token, snapshot_digest, component, gate and packet_sha256. "
         "Run the binder now; it requires no prior host binding. The coordinator independently binds the actual "
         "host session before accepting the saved receipt into the ledger.",
