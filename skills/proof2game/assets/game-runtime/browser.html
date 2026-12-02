@@ -17,18 +17,16 @@
   <div class="game-shell">
   <header class="topbar">
     <a class="wordmark" data-i18n-label="home" href="./" aria-label="Proof2Game home"><span class="brand-mark" aria-hidden="true">✳︎</span> Proof2Game<span class="brand-dot">.</span></a>
-    <details class="map-settings" id="map-settings">
-      <summary id="map-settings-toggle"><span data-i18n="mapSettings">Settings</span><span class="map-connection-dot" aria-hidden="true"></span></summary>
-      <div class="map-settings-panel">
-        <select id="language-map" class="plain-button language-menu" aria-label="Language" hidden>
-          <option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option>
-        </select>
-        <button id="save-game" data-i18n="saveGame" class="plain-button" type="button">Save game</button>
-        <button id="open-saves" data-i18n="savedGames" class="plain-button" type="button">Saved games</button>
-        <button id="connection-check" class="connection-button" type="button" title="AI Connection"><span data-i18n="checkConnection">AI Connection</span><span id="connection-state">·</span></button>
-      </div>
-    </details>
+    <button class="map-settings-trigger" id="map-settings-toggle" type="button" aria-haspopup="dialog" aria-controls="map-settings" aria-expanded="false"><span id="map-settings-label" data-i18n="mapSettings">Settings</span><span class="map-connection-dot" aria-hidden="true"></span></button>
   </header>
+  <dialog class="map-settings-panel" id="map-settings" aria-labelledby="map-settings-label">
+    <select id="language-map" class="plain-button language-menu" aria-label="Language" hidden>
+      <option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option>
+    </select>
+    <button id="save-game" data-i18n="saveGame" class="plain-button" type="button">Save game</button>
+    <button id="open-saves" data-i18n="savedGames" class="plain-button" type="button">Saved games</button>
+    <button id="connection-check" class="connection-button" type="button" title="AI Connection"><span data-i18n="checkConnection">AI Connection</span><span id="connection-state">·</span></button>
+  </dialog>
   <div id="save-toast" class="save-toast" role="status" hidden></div>
   <main>
     <section id="paper-credit" class="paper-credit" aria-labelledby="paper-title" hidden>

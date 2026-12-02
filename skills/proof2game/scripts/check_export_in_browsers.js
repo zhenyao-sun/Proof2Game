@@ -95,8 +95,28 @@ async function check(type,device) {
     assert(brand.x<30 && settings.x+settings.width>size.width-30 && Math.abs(brand.y-settings.y)<2);
     assert(progress.x<30 && next.x+next.width>size.width-30);
     assert(Math.abs(progress.y+progress.height-next.y-next.height)<2 && next.y+next.height>size.height-30);
-    await $('#map-settings-toggle').click();await expect($('#connection-check')).toBeVisible();
-    await $('#map-settings-toggle').press('Escape');await expect($('#connection-check')).not.toBeVisible();
+    stage='settings above the map';
+    const settingsPanel=$('#map-settings'),settingsTrigger=$('#map-settings-toggle');
+    await settingsTrigger.click();
+    await expect(settingsPanel).toBeVisible();
+    await expect(settingsTrigger).toHaveAttribute('aria-expanded','true');
+    for (const selector of ['#language-map','#save-game','#open-saves','#connection-check']) {
+      const control=$(selector);
+      await expect(control).toBeVisible();
+      assert(await control.evaluate(node=>{
+        const {x,y,width,height}=node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(x+width/2,y+height/2));
+      }),selector+' should receive input above the map');
+    }
+    const openingHouse=await $('.level-node').first().boundingBox();
+    await page.touchscreen.tap(openingHouse.x+openingHouse.width/2,openingHouse.y+openingHouse.height/2);
+    await expect(settingsPanel).not.toBeVisible();
+    await expect($('#ai-dialog')).not.toBeVisible();
+    await expect($('#level-dialog')).not.toBeVisible();
+    await settingsTrigger.click();
+    await page.keyboard.press('Escape');
+    await expect(settingsPanel).not.toBeVisible();
+    await expect(settingsTrigger).toBeFocused();
     await $('#next-level').click();await openHouse(level);
     await expect($('#ai-dialog')).toBeVisible();
     await expect($('#ai-providers a')).toHaveAttribute('target','_blank');
@@ -122,14 +142,15 @@ async function check(type,device) {
     await expect($('#branch-menu')).not.toBeVisible();
     const firstId=await cards.first().getAttribute('data-card');
     if(reference) await expect(cards.first().locator('.reference-locked')).toContainText('Locked');
-    const cornersXY=await cards.first().locator('button').evaluateAll(nodes=>Object.fromEntries(nodes.map(node=>{
-      const box=node.getBoundingClientRect();return [node.dataset.action,[box.x,box.y]];
-    })));
-    assert(cornersXY.delete[0]<cornersXY.branch[0] && cornersXY.delete[1]===cornersXY.branch[1] &&
-      cornersXY.rewrite[0]<cornersXY.advance[0] && cornersXY.rewrite[1]===cornersXY.advance[1] &&
-      cornersXY.branch[0]===cornersXY.advance[0] && cornersXY.branch[1]<cornersXY.advance[1]);
+    const [remove,branch,rewrite,advance]=await Promise.all(
+      ['delete','branch','rewrite','advance'].map(name=>corners(name).boundingBox())
+    );
+    assert(remove.x===branch.x && remove.y+remove.height<=branch.y,'delete sits directly above branch');
+    assert(rewrite.x+rewrite.width<=advance.x && rewrite.y===advance.y);
+    assert(branch.x===advance.x && branch.y+branch.height<=advance.y);
     const textRect=await cards.first().locator('.card-text').boundingBox();
-    assert(textRect.x+textRect.width<cornersXY.delete[0]);
+    assert(textRect.x+textRect.width<rewrite.x);
+    assert.equal(await cards.first().locator('.card-text').evaluate(node=>getComputedStyle(node).fontSize),'15px');
     stage='branch retry on replaced credential';
     rejectBranch=true;
     await typeInput('branch','the first example');

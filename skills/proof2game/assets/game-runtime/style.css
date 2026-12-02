@@ -468,13 +468,15 @@ body.board-game { margin:0; overflow:hidden; }
 .card-game .learning-card[data-leaf="true"] { border-color:var(--card-green);
   background:#fffdf5; box-shadow:0 4px 16px #39524514; --formula-edge:#fffdf5; }
 .card-game .card-text,.card-game .card-text .prose-run,.card-game .branch-target .prose-run { min-width:0; margin:0;
-  color:var(--card-ink); font:500 16px/1.48 "Iowan Old Style","Songti SC",Georgia,serif; overflow-wrap:anywhere; }
+  color:var(--card-ink); font:500 15px/1.48 "Iowan Old Style","Songti SC",Georgia,serif; overflow-wrap:anywhere; }
 .card-game .card-text { padding-block:8px; }
 .card-game .card-text .prose-run { display:inline; }
 .card-game .card-actions { display:grid; align-content:space-between; justify-items:end; align-self:stretch; }
+.card-game .card-actions-stack { display:grid; }
 .card-game .card-actions-row { display:flex; }
 .card-game .card-action { display:grid; place-items:center; min-width:44px; height:44px; padding:0 6px; border:0;
   border-radius:10px; color:var(--card-green); background:transparent; font:500 23px/1 var(--sans); cursor:pointer; }
+.card-game .card-actions-stack .card-action,.card-game .card-action.advance { width:50px; padding-inline:0; }
 .card-game .card-action:hover,.card-game .card-action:focus-visible { background:#e1eadc; }
 .card-game .card-action.delete { color:#7a6156; }
 .card-game .card-action.advance { color:#294f37; background:#e0eadb; }
@@ -511,22 +513,23 @@ body.board-game { margin:0; overflow:hidden; }
 }
 .card-game .wordmark .brand-mark { color:#507651; font-size:25px; }
 .card-game .wordmark .brand-dot { margin-inline-start:-7px; }
-.card-game .map-settings { position:relative; margin:0; pointer-events:auto; }
-.card-game .map-settings summary {
-  display:flex; align-items:center; gap:9px; list-style:none; cursor:pointer;
+.card-game .map-settings-trigger {
+  display:flex; align-items:center; gap:9px; pointer-events:auto;
   padding:0 13px; min-height:44px; border:1px solid #c9d6c1; border-radius:11px;
   background:var(--map-surface); color:#2b4639; font-size:14px; font-weight:600;
 }
-.card-game .map-settings summary::-webkit-details-marker { display:none; }
-.card-game .map-settings summary:hover,.card-game .map-settings[open] summary { border-color:#889f84; }
+.card-game .map-settings-trigger:hover,.card-game .map-settings-trigger[aria-expanded="true"] { border-color:#889f84; }
 .card-game .map-connection-dot { width:6px; height:6px; border-radius:50%; background:#9e7551; }
-.card-game .map-settings[data-ready="true"] .map-connection-dot { background:#497859; }
-.card-game .map-settings-panel {
-  position:absolute; top:calc(100% + 6px); right:0; width:min(215px,calc(100vw - 42px));
+.card-game .map-settings-trigger[data-ready="true"] .map-connection-dot { background:#497859; }
+.card-game .map-settings-panel[open] {
+  inset:calc(var(--safe-top) + var(--map-gutter) + 50px) calc(var(--safe-right) + var(--map-gutter)) auto auto;
+  width:min(215px,calc(100% - var(--safe-left) - var(--safe-right) - 2 * var(--map-gutter)));
+  height:auto; max-height:calc(var(--game-height,100dvh) - var(--safe-top) - var(--safe-bottom) - 2 * var(--map-gutter) - 50px);
+  overflow:auto; overscroll-behavior:contain; touch-action:pan-y;
   display:grid; gap:3px; padding:6px; border:1px solid #c9d6c1;
   border-radius:12px; background:var(--map-surface); box-shadow:0 8px 25px #25443520;
 }
-.card-game .map-settings:not([open]) .map-settings-panel { display:none; }
+.card-game .map-settings-panel::backdrop { background:transparent; touch-action:none; }
 .card-game .map-settings-panel > .plain-button,.card-game .map-settings-panel > #connection-check {
   width:100%; min-height:44px; border:0; padding:8px 10px; border-radius:7px;
   background:transparent; color:#2b4639; text-align:start; font-size:14px;

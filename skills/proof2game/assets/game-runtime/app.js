@@ -1177,7 +1177,7 @@
     if(!state)return;
     const connected=state.connection?.available !== false && state.connection?.authenticated === true;
     $('connection-check').dataset.ready=String(connected);
-    const settings=$('map-settings');
+    const settings=$('map-settings-toggle');
     if(settings)settings.dataset.ready=String(connected);
     const connectionLabel=state.connection?.available===false?t('aiUnavailable'):state.connection?.authenticated===false?t('aiCheckLogin'):connected?t('aiConnected'):t('aiReady');
     const providers=state.connection?.providers;
@@ -1759,17 +1759,25 @@
   function bindGameControls(){
     const settings=$('map-settings');
     if(settings){
-      function closeSettings(restoreFocus=false){
-        if(!settings.open)return;
-        settings.open=false;
-        if(restoreFocus)$('map-settings-toggle').focus();
-      }
-      document.addEventListener('pointerdown',event=>{if(!settings.contains(event.target))closeSettings();});
-      settings.addEventListener('keydown',event=>{
-        if(event.key==='Escape' && settings.open){event.preventDefault();closeSettings(true);}
+      const trigger=$('map-settings-toggle');
+      trigger.addEventListener('click',()=>{
+        ++flight;
+        clearTimeout(wheelEnd);
+        for(const pointerId of mapPointers.keys())endMapPointer({pointerId});
+        nativeGesture=0;
+        trigger.focus({preventScroll:true});
+        settings.showModal();
+        trigger.setAttribute('aria-expanded','true');
       });
-      for(const id of ['save-game','open-saves','connection-check'])$(id).addEventListener('click',()=>closeSettings(true));
-      $('language-map').addEventListener('change',()=>closeSettings(true));
+      settings.addEventListener('close',()=>trigger.setAttribute('aria-expanded',String(settings.open)));
+      settings.addEventListener('click',event=>{
+        if(event.target!==settings)return;
+        const rect=settings.getBoundingClientRect();
+        if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)
+          settings.close();
+      });
+      for(const id of ['save-game','open-saves','connection-check'])$(id).addEventListener('click',()=>settings.close());
+      $('language-map').addEventListener('change',()=>settings.close());
     }
     for(const id of ['save-game','save-game-level','save-game-dialog'])$(id).addEventListener('click',()=>saveAction('save_create'));
     for(const id of ['open-saves','open-saves-level'])$(id).addEventListener('click',openSaves);

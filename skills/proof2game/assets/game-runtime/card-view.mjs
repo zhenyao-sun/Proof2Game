@@ -97,7 +97,7 @@ export function createCardView({$, engine, state, level, setLevel, accept, t, wo
       const text = element('div','card-text math-content');
       text.lang = card.language === '中文' ? 'zh-CN' : 'en';
       renderRich(text,card.text,{macroLevelId:level(),board:true});
-      const actions = element('div','card-actions'), top = element('div','card-actions-row');
+      const actions = element('div','card-actions'), top = element('div','card-actions-stack');
       top.append(cardButton('delete',t('deleteCard'),'×'),cardButton('branch',t('branch'),'→'));
       actions.append(top);
       if (leaf) {

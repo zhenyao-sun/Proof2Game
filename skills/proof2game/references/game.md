@@ -98,8 +98,13 @@ changed Markdown and incomplete page sequences are rejected by the exporter.
 
 On the main line and a branch, confirm individual cards and check the successor below. Rewrite a leaf with attached branches. Test multiple topics from one card, nested branches, the ordered outgoing goal menu and the return to the exact origin after a branch finishes. Drag vertically through the current column and horizontally between columns. Test typed input and Chinese IME composition with the mobile keyboard visible.
 
-Check the two rows of card actions on the right and compare the baseline of
-an overflowing inline formula with plain text on the same line. Test a short
+With Settings open, verify that its controls sit above the map and that
+tapping outside dismisses Settings without selecting a house or moving the
+map. Verify that the map responds again after dismissal.
+
+Check that × sits directly above → on the right and that ↻ sits to the left
+of ✓ at the bottom of a waiting leaf. Compare the baseline of an overflowing
+inline formula with plain text on the same line. Test a short
 horizontal drag that snaps back, a successful drag that follows the pointer
 before settling, and a formula drag that leaves the column in place.
 
