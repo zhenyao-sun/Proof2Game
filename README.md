@@ -16,7 +16,7 @@ https://github.com/zhenyao-sun/Proof2Game
 
 Follow Manual setup in the repository README and load skills/proof2game/SKILL.md.
 Ask for my project folder and math manuscript or notes if I haven't provided them.
-Preserve my original, create or resume a Codex Goal, and run the guided workflow through delivery.
+Preserve my original and run the guided workflow through delivery. Use a native Codex Goal only if requested and available.
 ```
 
 You can attach a LaTeX file, Markdown notes, or a PDF, or paste an arXiv link. An unfinished draft is enough to get started.
@@ -113,7 +113,7 @@ Tell Proof2Game which draft to revise and share your feedback. For example, “R
 
 ## Manual setup
 
-Use macOS with ChatGPT Desktop or Codex, local terminal access, Codex Goals, and independent agent sessions. Proof2Game uses Git and Python 3.11 or later. Use Pandoc for checking Markdown referee reports, Poppler for PDF intake, TeX Live or MacTeX for compilation, and Node.js 22 or later for authoring checks. To play a newly exported game, players need a browser and a personal DeepSeek API key. The PDF navigation check uses `pdftotext` or `pypdf`. Revision comparisons use `PyMuPDF>=1.24.11,<2` to check the compiled output. Automatic markup also uses `latexdiff` in the coordinator’s TeX environment.
+Use macOS with ChatGPT Desktop or Codex, local terminal access and independent agent sessions. Native Codex Goals are optional. Proof2Game uses Git and Python 3.11 or later. Use Pandoc for checking Markdown referee reports, Poppler for PDF intake, TeX Live or MacTeX for compilation, and Node.js 22 or later for authoring checks. To play a newly exported game, players need a browser and a personal DeepSeek API key. The PDF navigation check uses `pdftotext` or `pypdf`. Revision comparisons use `PyMuPDF>=1.24.11,<2` to check the compiled output. Automatic markup also uses `latexdiff` in the coordinator’s TeX environment.
 
 If you already have a verified release checkout, use it and let Proof2Game check for updates. For a fresh setup, run:
 

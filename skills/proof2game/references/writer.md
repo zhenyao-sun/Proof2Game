@@ -17,7 +17,7 @@ python3 "$skill/scripts/writer.py" finish "${inputs[@]}" --bundle "$bundle"
 python3 "$skill/scripts/writer.py" verify "${inputs[@]}" --bundle "$bundle"
 ```
 
-The compiler records the source and PDF and checks the local build inputs. Deliver the clean compiled PDF and the independent source directory with its resources. For a guided task, record the checked and delivered outputs in the ledger, keep the receipt for recovery, and complete the same Goal after all applicable products have been delivered. The game and paper can be produced in parallel after verification. If the author confirms withdrawal of the last target in guided verification, save the unpublished task and explain the outcome.
+The compiler records the source and PDF and checks the local build inputs. Deliver the clean compiled PDF and the independent source directory with its resources. For a guided task, record the checked and delivered outputs in the ledger, keep the receipt for recovery, and finish the same task and any bound Goal after all applicable products have been delivered. The game and paper can be produced in parallel after verification. If the author confirms withdrawal of the last target in guided verification, save the unpublished task and explain the outcome.
 
 ## Revise a delivered paper
 

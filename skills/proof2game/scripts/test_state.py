@@ -31,7 +31,7 @@ class Ledger(unittest.TestCase):
         (self.task / "original.md").write_text("Fixture manuscript\n")
         self.serial = 0
 
-    def init(self, entry="verify", kind="unpublished"):
+    def init(self, entry="verify", kind="unpublished", **overrides):
         target = {"id": self.task.name, "project_type": kind, "original_path": "original.md",
                   "sha256": state.file_digest(self.task / "original.md"),
                   "cutoff": "2023-01-01" if kind == "public" else None,
@@ -42,11 +42,53 @@ class Ledger(unittest.TestCase):
             "coordinator": {"session": "fixture-main", "model": "gpt-6.2-sol", "effort": "medium",
                             "evidence": "synthetic coordinator fixture"},
             "goal": {"id": "fixture-goal", "evidence": "synthetic Goal fixture"},
+            **overrides,
         })
 
     def change(self, op, **fields):
         self.data = state.transact(self.task, {"op": op, "expected_revision": self.data["state"]["revision"], **fields})
         return self.data["state"]
+
+    def test_guided_review_starts_and_resumes_without_goal(self):
+        self.init(entry="guided", goal=None)
+        self.assertIsNone(self.data["state"]["goal"])
+        self.change("advance")
+        reviewer = self.action(role="reviewer")
+        self.result(reviewer, "pass")
+        before = self.change("pause", kind="user", evidence="synthetic pause")
+        for session in ("fixture-main", "new-main"):
+            request = {
+                "coordinator": {**before["coordinator"], "session": session},
+                "confirmation": "synthetic authorization",
+            }
+            if session == "fixture-main":
+                with self.assertRaisesRegex(state.Rejected, "new coordinator session"):
+                    self.change("takeover", **request)
+            else:
+                after = self.change("takeover", **request)
+        self.assertIsNone(after["goal"])
+        self.assertEqual(after["round"], before["round"])
+        self.assertEqual(after["actions"], before["actions"])
+        self.change("refactor-decision", decision="resume", confirmation="synthetic resume")
+        self.assertEqual(self.data["state"]["phase"], before["pause"]["resume"])
+        self.assertEqual(self.data["state"]["round"], before["round"])
+        with self.assertRaisesRegex(state.Rejected, "Goal is not ready"):
+            state.operation(self.task, {"phase": "complete", "goal": None, "history": []},
+                            {"op": "goal-complete", "goal_id": "fabricated"})
+
+    def test_standalone_verification_from_refactor_without_goal(self):
+        self.init(entry="refactor", goal=None, reason="synthetic refactor")
+        self.change("start", abandon_evidence="synthetic confirmation", entry="verify",
+                    coordinator=self.data["state"]["coordinator"], tool_release="fixture-release")
+        self.assertIsNone(self.data["state"]["goal"])
+        self.change("advance")
+        self.action(role="reviewer")
+
+    def test_malformed_optional_goal_receipt_is_rejected(self):
+        for goal in ({}, "", {"id": "only-id"}, {"id": None, "evidence": "fixture"}):
+            with self.assertRaisesRegex(state.Rejected, "Goal"):
+                self.init(goal=goal)
+            self.assertFalse((self.task / "state.json").exists())
 
     def test_compact_cli_projects_response_and_preserves_full_ledger(self):
         self.init()
@@ -93,6 +135,8 @@ class Ledger(unittest.TestCase):
                             "evidence": "synthetic host metadata"},
             "confirmation": "synthetic user authorization",
         }
+        with self.assertRaisesRegex(state.Rejected, "Goal-bound"):
+            self.change("takeover", **{**request, "goal": None})
         after = self.change("takeover", **request)
         self.assertEqual(after["goal"], request["goal"])
         self.assertEqual(after["coordinator"], request["coordinator"])

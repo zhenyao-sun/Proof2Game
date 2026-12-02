@@ -108,15 +108,20 @@ def root_target(task):
     return target
 
 
+def optional_goal(request):
+    goal = request.get("goal")
+    if goal is not None:
+        require(isinstance(goal, dict), "expected a real host Goal receipt or null")
+        evidence(goal.get("id"), field="Goal id")
+        evidence(goal.get("evidence"), field="Goal evidence")
+    return goal
+
+
 def init(task, target, live, request):
     entry = request["entry"]
     require(entry in ("guided", "verify", "refactor"), "unknown entry")
     tool_release = evidence(request.get("tool_release"))
-    goal = request.get("goal")
-    if entry != "refactor":
-        require(isinstance(goal, dict), "real host Goal receipt required")
-        evidence(goal.get("id"))
-        evidence(goal.get("evidence"))
+    goal = optional_goal(request)
     coordinator = request.get("coordinator")
     models = default_models()
     for role, value in request.get("models", {}).items():
@@ -1624,13 +1629,16 @@ def select_release(state, request):
 
 
 def takeover(state, request):
-    require(state["phase"] == "paused" and state["goal"] and not state.get("goal_complete"),
-            "takeover requires a paused task with an unfinished Goal")
+    require(state["phase"] == "paused" and state["entry"] in ("guided", "verify")
+            and state.get("coordinator")
+            and not state.get("goal_complete"),
+            "takeover requires a paused, unfinished task with a coordinator")
     confirmation = evidence(request.get("confirmation"))
-    goal = request.get("goal")
-    require(isinstance(goal, dict), "real host Goal receipt required")
-    require(evidence(goal.get("id")) != state["goal"]["id"], "the Goal has not changed")
-    evidence(goal.get("evidence"))
+    goal = optional_goal(request)
+    previous_goal = state.get("goal")
+    if previous_goal is not None:
+        require(goal is not None, "takeover of a Goal-bound task requires a real replacement Goal receipt")
+        require(goal["id"] != previous_goal["id"], "the Goal has not changed")
     coordinator = request.get("coordinator")
     session = check_identity(coordinator, state["models"]["coordinator"])
     require(session != state["coordinator"]["session"] and session not in state["used_sessions"],
@@ -1653,7 +1661,7 @@ def start_entry(task, state, request):
         record(state, "earlier-paper-delivery", delivery=retained)
     state["entry"] = entry
     state["phase"] = "dispatch"
-    state["goal"] = request.get("goal")
+    state["goal"] = optional_goal(request)
     state["goal_complete"] = None
     state["coordinator"] = request.get("coordinator")
     state["tool_release"] = evidence(request.get("tool_release"))
@@ -1664,10 +1672,6 @@ def start_entry(task, state, request):
                 "the unpublished paper Writer model and effort are fixed")
         state["models"][role] = [evidence(config[0]), evidence(config[1])]
     if entry != "refactor":
-        goal = state["goal"]
-        require(isinstance(goal, dict), "real host Goal receipt required")
-        evidence(goal.get("id"))
-        evidence(goal.get("evidence"))
         check_identity(state["coordinator"], state["models"]["coordinator"])
     state["pause"] = None
     state["round"] = None

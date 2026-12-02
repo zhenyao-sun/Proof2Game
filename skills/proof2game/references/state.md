@@ -26,11 +26,11 @@ To check session capacity, use `python3 scripts/state.py --task TASK --host-sess
 
 | Operation | Additional fields |
 | --- | --- |
-| `init` | `entry` (`guided`, `verify`, or `refactor`), actual `tool_release`, and optional `models` mapping role names from [roles.json](roles.json) to `[model,effort]`. Guided and verify require actual `goal:{id,evidence}` and `coordinator:{session,model,effort,evidence}`. Manual refactor takes the concrete `reason`. |
+| `init` | `entry` (`guided`, `verify`, or `refactor`), actual `tool_release`, and optional `models` mapping role names from [roles.json](roles.json) to `[model,effort]`. Guided and verify require actual `coordinator:{session,model,effort,evidence}`. Omit `goal` or pass `null` for ledger-only mode; otherwise provide a real host receipt `goal:{id,evidence}`. Manual refactor takes the concrete `reason`. |
 | `start` | Same fields as init. Starts a new entry from completed state, or after an explicit abandonment at a paused boundary (`abandon_evidence`). Valid classifications and accumulated evidence remain. |
-| `takeover` | At a paused boundary, record the user's `confirmation` and the new host `goal` and `coordinator` receipts in the same format as `init`. Verify the old coordinator has stopped and the new Goal is active before calling. The operation records both identities and preserves the pause, round, and existing review evidence. Resume separately after checking worker availability. |
+| `takeover` | At a paused guided or verify boundary, record the user's `confirmation` and a new actual `coordinator` in the same format as `init`. Verify the old coordinator has stopped before calling. A ledger-only task can omit `goal`; an already Goal-bound task requires a different, active native Goal receipt and cannot be detached by takeover. The operation records both identities and preserves the pause, round, and existing review evidence. Resume separately after checking worker availability. |
 | `advance` | No extra fields. Call while awaiting next dispatch, after a guided route pass, or after confirmed last-target withdrawal. On a legacy approval or delivery that still needs a theorem supplement it returns to review first. |
-| `goal-complete` | The same `goal_id` and verifiable host completion `evidence`. Call the actual Goal tool only once the ledger shows `phase:complete`, then record its return. |
+| `goal-complete` | Only for a Goal-bound task: the same `goal_id` and verifiable host completion `evidence`. Call the actual Goal tool only once the ledger shows `phase:complete`, then record its return. In ledger-only mode, `phase:complete` is sufficient. |
 | `select-release` | Actual approved `tool_release`, user `approval` receipt, verified `compatibility` evidence, and the supported ledger `schema` (currently 1). Retains completed results and rebinds unfinished actions. If a confirmed review-policy change makes an unapplied review round incomparable, at a paused review boundary set `restart_review:true` and `restart_review_evidence` to archive the interrupted round and bindings without counting it, keep the existing snapshot and valid classifications, and resume at dispatch. Finish an active application or delivery before switching their release. When an upgrade needs supplemental theorem review, the ledger can suspend a pending approval or delivery while it obtains that review. |
 
 The first round contains all Main Results components. Subsequently each new round schedules
@@ -228,6 +228,6 @@ During an unpublished game's shared-script incident, the current paper moves to
 `state.independent_paper`. Use its `approval_path`, adjacent `main.tex`,
 `snapshot_digest`, and `products.paper` to continue checking or delivering that
 paper under its original input. A replacement `state.delivery` covers the game.
-Complete the guided Goal after both applicable outputs have been delivered. Use
+Finish the guided ledger and any bound Goal after both applicable outputs have been delivered. Use
 a current verified script for a new paper or revision. The retained input remains
 available to check an already bound paper or its marked copy.
