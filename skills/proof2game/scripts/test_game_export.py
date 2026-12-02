@@ -10,6 +10,7 @@ import unittest
 
 import game_developer as game
 import manuscript
+from state import verify_game_artifact
 
 
 ASSETS = Path(__file__).resolve().parents[1] / 'assets'
@@ -253,6 +254,7 @@ class GameExportTests(unittest.TestCase):
         for name, entry in manifest['files'].items():
             data = (site / name).read_bytes()
             self.assertEqual(entry, {'size': len(data), 'sha256': game.sha(data)})
+        self.assertEqual(verify_game_artifact(site, self.approval.resolve(), record), page_result['artifact_sha256'])
 
         if os.environ.get('PROOF2GAME_CHECK_BROWSERS') == '1':
             subprocess.run(['node', Path(__file__).with_name('check_export_in_browsers.js'), site],
