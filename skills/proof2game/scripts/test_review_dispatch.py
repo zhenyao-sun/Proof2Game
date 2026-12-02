@@ -284,6 +284,24 @@ class ReviewDispatchTest(unittest.TestCase):
                               text=True, capture_output=True, check=True)
         self.assertEqual(path.with_name("receipt.json").read_text(), good.stdout)
 
+    def test_binder_rejects_terminal_control_characters_before_saving(self):
+        packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": "reuse"}
+        path = self.scratch / "gate.json"
+        raw = review_dispatch.packet_bytes(packet)
+        path.write_bytes(raw)
+        command = [sys.executable, "-c", review_dispatch.FORMAT_RECEIPT, str(path), hashlib.sha256(raw).hexdigest()]
+        verdict = {"verdict": "pass", "evidence": "First line\nSecond\tline with literal \\u001b", "sources": []}
+        for updates, code in (
+                ({"evidence": "Synthetic \x1b[?xx? evidence"}, "U+001B"),
+                ({"evidence": "Incorrectly encoded " + "\bar w"}, "U+0008"),
+                ({"sources": [{"locators": {"Synthetic\x9b locator": [1]}}]}, "U+009B")):
+            result = subprocess.run(command, input=json.dumps({**verdict, **updates}), text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f"control character {code}", result.stderr)
+            self.assertEqual(list(self.scratch.glob("receipt*.json")), [])
+        result = subprocess.run(command, input=json.dumps(verdict), text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout)["evidence"], verdict["evidence"])
+
     def test_concurrent_corrected_receipts_preserve_both_outputs(self):
         packet = {"token": "tok", "snapshot_digest": "fixture", "component": "main-proof", "gate": "mathematics"}
         path = self.scratch / "gate.json"

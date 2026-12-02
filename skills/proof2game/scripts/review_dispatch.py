@@ -160,12 +160,29 @@ if len(sys.argv) == 1 and 'PACKET_SHA256' in globals():
 if len(sys.argv) != 3:
     raise SystemExit('usage: save_receipt.py PACKET SHA256 (verdict JSON on stdin)')
 """ + VERIFY_PACKET + r"""
-import os, tempfile, fcntl, shlex
+import os, tempfile, fcntl, re, shlex
 binding = {key: packet[key] for key in ('token', 'snapshot_digest', 'component', 'gate')}
 binding['packet_sha256'] = sys.argv[2]
 verdict = json.load(sys.stdin)
 if not isinstance(verdict, dict) or (binding.keys() | {'session'}) & verdict.keys():
     raise SystemExit('provide one verdict object without packet bindings or session')
+
+terminal_control = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]')
+
+def check_verdict_text(value):
+    if isinstance(value, str):
+        match = terminal_control.search(value)
+        if match:
+            raise SystemExit(f'verdict text contains control character U+{ord(match[0]):04X}; correct the input and retry')
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            check_verdict_text(key)
+            check_verdict_text(item)
+    elif isinstance(value, list):
+        for item in value:
+            check_verdict_text(item)
+
+check_verdict_text(verdict)
 if not isinstance(verdict.get('evidence'), str) or not verdict['evidence'].strip():
     raise SystemExit('top-level evidence must be a nonempty string')
 # Mirror the ledger's gate-specific field ownership before making a receipt immutable.
