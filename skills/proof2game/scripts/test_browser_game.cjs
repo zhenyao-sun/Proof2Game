@@ -9,29 +9,23 @@ class MemoryStorage{
 }
 const game=()=>({schema:1,id:'synthetic',snapshot_digest:'synthetic',model:'deepseek-flash',reasoning_effort:'medium',project_type:'unpublished',references:[],snapshot_files:{'snapshot/main.tex':'fixture'},manuscript:{files:['snapshot/main.tex']},levels:[{id:'result',type:'statement',paired:'proof',parent:null,text:'A synthetic statement',source_file:'snapshot/main.tex'},{id:'proof',type:'proof',paired:'result',parent:'result',text:'Synthetic proof',source_file:'snapshot/main.tex'}],chinese:{files:['translation/zh/main.tex'],levels:{result:{title:'结论',text:'合成结论'},proof:{title:'证明',text:'合成证明'}}}});
 function fixtureGame(){const value=game();value.snapshot_files['translation/zh/main.tex']='fixture';return value;}
-const none={kind:'none',scope:'partial',description:'',quote:'',level_id:null};
-const answer=(extra={})=>({message:'A short explanation.',step_goal:'Understand this passage',phase:'step',understanding:none,...extra});
-function tutorReply(fields) {
-  return Response.json({choices:[{finish_reason:'stop', message:{content:JSON.stringify(answer(fields))}}]});
-}
-function finalResponse(content) {
-  return Response.json({choices:[{finish_reason:'stop',message:{content}}]});
-}
-function promptText(body) {
-  const content=body.messages[0].content;
-  return typeof content==='string' ? content : content[0].text;
-}
+function finalResponse(content) {return Response.json({choices:[{finish_reason:'stop',message:{content}}]});}
+function promptText(body) {return body.messages[0].content;}
+function contextOf(init){return JSON.parse(promptText(JSON.parse(init.body)).split('CONTEXT DATA:\n')[1]);}
+const exportSave=f=>f.engine.request('/api/save/export');
+const stateOf=f=>f.engine.request('/api/game');
+const cardAt=(result,col='main',index=-1)=>result.progress.levels.result.columns[col].cards.at(index);
+const aux=(f,name,{column,card},extras={})=>f.act(name,{column,card,...extras});
 async function setup(options={}){
  const {createBrowserGame}=await import(moduleURL);const storage=options.storage||new MemoryStorage();const calls=[];
- const tutorFetch = options.fetcher || (async (url, init) => {
+ const tutorFetch = async (url,init) => {
    calls.push({url,options:init});
-   const result=answer();
-   if (promptText(JSON.parse(init.body)).startsWith('Respond to')) {
-     delete result.phase;
-     delete result.step_goal;
-   }
-   return finalResponse(JSON.stringify(result));
- });
+   if (options.fetcher) return options.fetcher(url,init);
+   const value=contextOf(init), action=value.action;
+   const kind=action==='start'?'opening':action==='branch'?'goal':action==='rewrite'?value.target.kind:
+     value.target.kind==='step'?'finish':'step';
+   return finalResponse(JSON.stringify({kind,text:value.language==='中文'?'考虑一个实数。':kind==='finish'?'Do you understand this goal?':'Consider one real number.'}));
+ };
  const verificationCalls = [];
  const fetcher = async (url, init) => {
    assert.equal(url,'https://api.deepseek.com/chat/completions');
@@ -46,7 +40,7 @@ async function setup(options={}){
    if (engine.connection().providers.deepseek.state==='missing') engine.setKey('deepseek','synthetic-key-never-a-real-credential');
    await engine.verifyKey('deepseek');
  }
- async function act(action,extras={}){const value=await engine.request('/api/game');return engine.request('/api/action',{action,level_id:'result',mode:'guide',expected_revision:value.progress.revision,request_id:crypto.randomUUID(),...extras});}
+ async function act(action,extras={}){const value=await engine.request('/api/game');return engine.request('/api/action',{action,level_id:'result',expected_revision:value.progress.revision,request_id:crypto.randomUUID(),...extras});}
  return {engine,storage,calls,verificationCalls,act};
 }
 test('opening a numbered theorem scopes its lesson even when the next convention shares the number',async()=>{
@@ -66,27 +60,26 @@ test('opening a numbered theorem scopes its lesson even when the next convention
   const context=()=>JSON.parse(prompt().split('CONTEXT DATA:\n')[1].split('\nReturn ONLY')[0]);
   await f.act('start',{level_id:'previous'});
   await f.act('understand_all',{level_id:'previous'});
-  await f.act('prefetch');
+  f.engine.prepare('result');
   const resultState=await f.act('start');
   assert.equal(f.calls.length,2);
-  assert.equal(resultState.progress.levels.result.messages.length,1);
+  assert.equal(resultState.progress.levels.result.columns.main.cards.length,1);
   assert.equal(resultState.progress.levels.later,undefined);
-  assert.match(prompt(),/Only context\.level identifies the active level/);
   assert.equal(context().level.id,'result');
   assert.equal(context().level.statement_number,'1.3');
   assert.equal(context().level.structural_path,'1.2');
   assert.deepEqual(context().supporting_levels.map(({id,text})=>[id,text]),[['previous','Prerequisite identity']]);
-  assert.deepEqual(context().manuscript,[]);
+  assert.equal(context().manuscript,undefined);
   assert.equal(context().other_level_conversations,undefined);
   assert(!prompt().includes('Future convention'));
-  await f.act('message',{message:'Where is this used?'});
+  await f.act('branch',{card:cardAt(resultState).id,message:'Where is this used?'});
   assert.equal(context().manuscript[0].text,'Synthetic source');
-  assert(context().other_level_conversations.previous);
+  assert(context().learning.previous);
 });
 
 test('anonymous map and prefetch require neither key nor network',async()=>{
  let prompts=0;const f=await setup({authenticated:false,onMissingKey:()=>prompts++});
- assert.equal((await f.engine.request('/api/game')).level_status.result,'open');await f.act('prefetch');assert.equal(f.calls.length,0);assert.equal(prompts,0);
+ assert.equal((await f.engine.request('/api/game')).level_status.result,'open');f.engine.prepare('result');assert.equal(f.calls.length,0);assert.equal(prompts,0);
  await assert.rejects(f.act('start'),/API key/);assert.equal(prompts,1);assert.equal((await f.engine.request('/api/game')).progress.revision,0);
 });
 test('key goes only to official API; exports, payloads and manual saves exclude it',async()=>{
@@ -95,8 +88,8 @@ test('key goes only to official API; exports, payloads and manual saves exclude 
  assert.equal(f.calls[0].options.headers.Authorization,'Bearer synthetic-key-never-a-real-credential');
  assert.equal(JSON.parse(f.calls[0].options.body).model,'deepseek-flash');assert.equal(JSON.parse(f.calls[0].options.body).reasoning_effort,'medium');
  await f.act('save_create');const save=await f.engine.request('/api/save/export');assert(!JSON.stringify(save).includes('synthetic-key'));assert(!JSON.stringify(await f.engine.request('/api/game')).includes('synthetic-key'));
- const restored=await setup({storage:f.storage});assert.equal((await restored.engine.request('/api/game')).progress.levels.result.messages.length,1);
- restored.engine.setKey('deepseek','');assert.equal(restored.engine.connection().providers.deepseek.state,'missing');assert.equal((await restored.engine.request('/api/game')).progress.levels.result.messages.length,1);
+ const restored=await setup({storage:f.storage});assert.equal((await restored.engine.request('/api/game')).progress.levels.result.columns.main.cards.length,1);
+ restored.engine.setKey('deepseek','');assert.equal(restored.engine.connection().providers.deepseek.state,'missing');assert.equal((await restored.engine.request('/api/game')).progress.levels.result.columns.main.cards.length,1);
 });
 test('a single DeepSeek verification unlocks the game and survives reopening',async()=>{
   const storage=new MemoryStorage();
@@ -151,44 +144,7 @@ test('a late verification response cannot approve a replacement or resurrect a c
     assert.equal(f.engine.connection().providers.deepseek.state,replacement?'unverified':'missing');
   }
 });
-test('a rejected tutor key pauses the original question and resumes it once after successful verification',async()=>{
-  const interrupted=Promise.withResolvers();
-  let rejectVerification=false;
-  const keys=[];
-  const f=await setup({
-    onMissingKey:reason=>interrupted.resolve(reason),
-    verify:()=>rejectVerification ? new Response(null,{status:401}) : undefined,
-    fetcher:async (url,options)=>{
-      keys.push(options.headers.Authorization);
-      if(keys.length===1)return new Response(null,{status:401});
-      return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({message:'Confirmed receipt.',understanding:none})}}]});
-    }
-  });
-  await f.act('mode',{mode:'chat'});
-  const pending=f.act('message',{mode:'chat',message:'Explain this formula.'});
-  assert.equal((await interrupted.promise).connection.providers.deepseek.state,'invalid_key');
-  assert.equal((await f.engine.request('/api/game')).pending_message.message,'Explain this formula.');
-  f.engine.setKey('deepseek','new-key');
-  rejectVerification=true;
-  await assert.rejects(f.engine.verifyKey('deepseek'));
-  assert.equal(keys.length,1);
-  rejectVerification=false;
-  await f.engine.verifyKey('deepseek');
-  const result=await pending;
-  assert.deepEqual(keys,['Bearer synthetic-key-never-a-real-credential','Bearer new-key']);
-  assert.deepEqual(result.progress.levels.result.chat.messages.map(row=>row.content),['Explain this formula.','Confirmed receipt.']);
-  assert.equal(f.verificationCalls.length,3);
-});
-test('completion order, undo and snapshot validation survive browser saves',async()=>{
- const f=await setup();let result=await f.act('understand_all');assert.equal(result.level_status.proof,'open');
- result=await f.act('undo_action',{target_id:result.undo.id});assert.equal(result.level_status.proof,'hidden');
- await f.act('save_create',{label:'checkpoint'});await f.act('understand_all');let saved=await f.engine.request('/api/saves');await f.act('save_load',{save_id:saved.saves[0].id});
- assert.deepEqual((await f.engine.request('/api/game')).progress.completed,[]);
- const value=await f.engine.request('/api/save/export');value.progress.game_id='wrong';await assert.rejects(f.act('save_import',{save:value}),/snapshot/);
- assert.deepEqual((await f.engine.request('/api/game')).progress.completed,[]);
-});
-
-test('a proof branches to its direct subresults while old saves keep manuscript order', async () => {
+test('a proof branches to its direct subresults while current saves keep manuscript order', async () => {
   const value = fixtureGame();
   delete value.chinese;
   const convention = (id, scope, owner, parent) => ({id, type:'convention', structural_path:scope, owner, parent, text:id});
@@ -211,8 +167,8 @@ test('a proof branches to its direct subresults while old saves keep manuscript 
   assert.deepEqual(initial.game.levels.map(level => level.parent), expectedParents);
   assert.deepEqual(value, before);
 
+  for(const id of ['global','root','local'])await game.act('understand_all',{level_id:id});
   const oldSave = await game.engine.request('/api/save/export');
-  oldSave.progress.completed = ['global', 'root', 'local'];
   let state = await game.act('save_import', {save:oldSave});
   assert.deepEqual(state.progress.completed, oldSave.progress.completed);
   assert.equal(state.level_status.left, 'open');
@@ -255,146 +211,11 @@ test('Main Results conventions follow the manuscript context across subsections'
   assert.equal(state.level_status.second, 'hidden');
   assert.equal(state.level_status.third, 'hidden');
 });
-test('failed DeepSeek requests and invented confirmations do not change progress',async()=>{
- for(const status of [402,429,500]){const f=await setup({fetcher:async()=>({ok:false,status})}); await assert.rejects(f.act('start'));assert.equal((await f.engine.request('/api/game')).progress.revision,0);}
- const f=await setup({fetcher:async()=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(answer({understanding:{kind:'confirm',scope:'level',level_id:'result',quote:'I understand',description:'all'}}))}}]})})}); await assert.rejects(f.act('start'),/current player message/);assert.deepEqual((await f.engine.request('/api/game')).progress.completed,[]);
-});
-
-test('the passage button accepts the next lesson even if the tutor invents a whole-level confirmation', async () => {
-  const invented = {kind:'confirm', scope:'level', level_id:'result', quote:'I understood this entire level.', description:'whole level'};
-  let requests = 0;
-  const fixture = await setup({fetcher:async () => ++requests === 1
-    ? tutorReply({message:'First passage.'})
-    : tutorReply({message:'Next passage.', understanding:invented})});
-  const before = await fixture.act('start');
-  const result = await fixture.act('understand');
-  const guide = result.progress.levels.result;
-  assert.equal(requests, 2);
-  assert.deepEqual(guide.messages.map(row => row.role), ['assistant', 'user', 'assistant']);
-  assert.equal(guide.messages.at(-1).content, 'Next passage.');
-  assert.deepEqual(guide.understanding.map(event => [event.level_id, event.scope]), [['result', 'passage']]);
-  assert.deepEqual(result.progress.completed, []);
-  assert.equal(result.level_status.proof, 'hidden');
-  assert.equal(result.undo.action, 'understand');
-
-  await assert.rejects(fixture.act('message', {message:'Please explain.'}), /current player message/);
-  const restored = await fixture.act('undo_action', {target_id:result.undo.id});
-  assert.deepEqual(restored.progress.levels.result.messages, before.progress.levels.result.messages);
-  assert.equal(restored.progress.levels.result.understanding?.length || 0, 0);
-});
-
-test('a passage is saved before the tutor replies and a retry after reload adds only the next explanation', async () => {
-  let failNext, notifyRequested;
-  const nextResponse = new Promise(resolve => { failNext = resolve; });
-  const requested = new Promise(resolve => { notifyRequested = resolve; });
-  let calls = 0;
-  const fixture = await setup({fetcher:async () => {
-    if (++calls === 1) return tutorReply({message:'First passage.'});
-    notifyRequested();
-    return nextResponse;
-  }});
-  const before = await fixture.act('start');
-  const turn = fixture.act('understand', {request_id:'confirm-passage'});
-  await requested;
-  const readFromAnotherTab = await setup({storage:fixture.storage});
-  const pending = await readFromAnotherTab.engine.request('/api/game');
-  failNext(new Response(null, {status:503}));
-  await assert.rejects(turn);
-  const guide = pending.progress.levels.result;
-  assert.equal(guide.phase, 'awaiting_continuation');
-  assert.deepEqual(guide.messages.map(row => row.role), ['assistant', 'user']);
-  assert.deepEqual(guide.understanding.map(event => event.scope), ['passage']);
-  assert.equal(guide.messages.at(-1).confirms, 0);
-  assert.equal(pending.undo.id, 'confirm-passage');
-
-  const restored = await setup({storage:fixture.storage});
-  assert.deepEqual((await restored.engine.request('/api/game')).progress, pending.progress);
-  const result = await restored.act('continue', {request_id:'retry-generation'});
-  const resumed = result.progress.levels.result;
-  assert.equal(resumed.phase, 'step');
-  assert.deepEqual(resumed.messages.map(row => row.role), ['assistant', 'user', 'assistant']);
-  assert.deepEqual(resumed.understanding, guide.understanding);
-  assert.deepEqual(result.progress.completed, []);
-  assert.deepEqual(result.undo, pending.undo);
-  await restored.act('continue', {request_id:'retry-generation'});
-  assert.equal(restored.calls.length, 1);
-  const undone = await restored.act('undo_action', {target_id:result.undo.id});
-  assert.deepEqual(undone.progress.levels.result.messages, before.progress.levels.result.messages);
-  assert.equal(undone.progress.levels.result.understanding?.length || 0, 0);
-});
 test('different tabs reject stale actions and keep confirmed newer progress',async()=>{
  const storage=new MemoryStorage(),a=await setup({storage}),b=await setup({storage});const before=await b.engine.request('/api/game');await a.act('understand_all');
  await assert.rejects(b.engine.request('/api/action',{action:'understand_all',level_id:'result',expected_revision:before.progress.revision}),/Progress changed/);
  assert.deepEqual((await b.engine.request('/api/game')).progress.completed,['result']);
 });
-test('guide, regular chat and language state remain distinct across reload',async()=>{
- const f=await setup(); await f.act('start');await f.act('mode',{mode:'chat'});
- await f.act('message',{mode:'chat',message:'Please explain the notation.'});await f.act('language',{language:'中文'});
- const next=await setup({storage:f.storage}),value=await next.engine.request('/api/game');assert.equal(value.progress.language,'中文');assert.equal(value.progress.levels.result.messages.length,1);assert.equal(value.progress.levels.result.chat.messages.length,2);
-});
-test('opening Guide from the map preserves the previous undo target', async () => {
-  const fixture = await setup();
-  const explicit = await fixture.act('mode', {mode: 'chat'});
-  assert.equal(explicit.undo.action, 'mode');
-  const navigation = await fixture.act('mode', {mode: 'guide', navigation: true});
-  assert.equal(navigation.progress.levels.result.mode, 'guide');
-  assert.deepEqual(navigation.undo, explicit.undo);
-  assert.equal(fixture.calls.length, 0);
-});
-test('malformed or truncated tutor output preserves progress',async()=>{
- for(const content of ['not JSON',JSON.stringify({message:'incomplete'})]){
-  const f=await setup({fetcher:async()=>({ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content}}]})})}); await assert.rejects(f.act('start'));assert.equal((await f.engine.request('/api/game')).progress.revision,0);
- }
-});
-
-test('a pending reply cannot overwrite progress changed in another tab',async()=>{
- let finish;const pending=new Promise(resolve=>finish=resolve);
- const storage=new MemoryStorage(),a=await setup({storage,fetcher:async()=>{await pending;return {ok:true,json:async()=>({choices:[{finish_reason:'stop',message:{content:JSON.stringify(answer())}}]})};}}),b=await setup({storage});
- const turn=a.act('start');const rejected=assert.rejects(turn);
- await new Promise(resolve=>setImmediate(resolve));await b.act('understand_all');
- await a.engine.request('/api/game');finish();await rejected;
- assert.deepEqual((await a.engine.request('/api/game')).progress.completed,['result']);
-});
-
-test('undo cancels a pending passage without committing its late reply or starting a replacement request', async () => {
-  for (const usePrefetch of [false, true]) {
-    const requested = Promise.withResolvers();
-    const pendingReply = Promise.withResolvers();
-    let calls = 0;
-    const fixture = await setup({fetcher:async (url, {signal}) => {
-      calls++;
-      if (calls === 1) return tutorReply({message:'First passage.'});
-      if (calls > 2) return tutorReply({message:'Unwanted replacement.'});
-      if (usePrefetch) {
-        signal.addEventListener('abort', () => pendingReply.reject(signal.reason), {once:true});
-      }
-      requested.resolve();
-      return pendingReply.promise;
-    }});
-    const before = await fixture.act('start');
-    if (usePrefetch) await fixture.act('prefetch');
-    const cancelled = assert.rejects(fixture.act('understand'), /withdrawn|cancelled/i);
-    await requested.promise;
-    const deadline = Date.now() + 3000;
-    let pending = await fixture.engine.request('/api/game');
-    while (!pending.connection.busy) {
-      assert.ok(Date.now() < deadline, 'The click should consume the pending prefetch');
-      await new Promise(resolve => setImmediate(resolve));
-      pending = await fixture.engine.request('/api/game');
-    }
-    const undone = await fixture.act('undo_action', {target_id:pending.undo.id});
-    if (!usePrefetch) pendingReply.resolve(tutorReply({message:'Late explanation.'}));
-    await cancelled;
-    assert.equal(calls, 2);
-    const result = await fixture.engine.request('/api/game');
-    assert.deepEqual(result.progress, undone.progress);
-    assert.deepEqual(result.progress.levels.result.messages, before.progress.levels.result.messages);
-    assert.equal(result.progress.levels.result.phase, 'step');
-    assert.equal(result.progress.levels.result.understanding?.length || 0, 0);
-    assert.deepEqual(result.undo, before.undo);
-  }
-});
-
 test('repeated save imports use bounded, content-free action receipts',async()=>{
  const f=await setup();await f.act('understand_all');
  for(let count=0;count<5;count++){
@@ -449,7 +270,7 @@ test('one-click saves sort by time and retain separate undoable deletion and rep
   assert(loaded.save_recovery.id);
   const recovered=await f.act('save_recover',{recovery_id:loaded.save_recovery.id});
   assert.deepEqual(recovered.progress.completed,['result']);
-  assert.equal(recovered.undo.action,'understand_all');
+  assert.deepEqual(recovered.progress.completed,['result']);
   const imported=await f.act('save_import',{save:blank});
   assert.deepEqual(imported.progress.completed,[]);
   const reopened=await setup({storage:f.storage});
@@ -461,194 +282,170 @@ test('one-click saves sort by time and retain separate undoable deletion and rep
   assert.deepEqual((await reopened.engine.request('/api/saves/'+second.id+'/download')).progress.completed,['result']);
 });
 
-test('legacy browser manual saves migrate and invalid imports preserve progress and backup state',async()=>{
+test('card goals, planar column groups, independent finish, stable replacement and exact pruning',async()=>{
   const f=await setup();
-  const original=await f.engine.request('/api/save/export');
-  const id=crypto.randomUUID();
-  f.storage.setItem(f.engine.storageKey,JSON.stringify({progress:original.progress,saves:{[id]:original},recovery:[],generation:1}));
-  const opened=await setup({storage:f.storage});
-  assert.equal((await opened.engine.request('/api/saves')).saves[0].id,id);
-  const before=f.storage.getItem(f.engine.storageKey);
-  await assert.rejects(opened.act('save_import',{save:{...original,snapshot_digest:'another-paper'}}),/snapshot/);
-  assert.equal(f.storage.getItem(f.engine.storageKey),before);
-  await opened.act('save_create');
-  assert.deepEqual(await opened.engine.request('/api/saves/'+id+'/download'),original);
+  const start=(await f.act('start')).destination;
+  const one=(await aux(f,'branch',start,{message:'first topic'})).destination;
+  const nested=(await aux(f,'branch',one,{message:'nested topic'})).destination;
+  const two=(await aux(f,'branch',start,{message:'second topic'})).destination;
+  const step=(await aux(f,'advance',start)).destination;
+  const lower=(await aux(f,'branch',step,{message:'lower topic'})).destination;
+  const {planarColumns,directBranches}=await import('../assets/game-runtime/card-tree.mjs');
+  let lesson=(await stateOf(f)).progress.levels.result;
+  assert.deepEqual(planarColumns(lesson),['main',lower.column,one.column,nested.column,two.column]);
+  assert.deepEqual(directBranches(lesson,lesson.columns.main).map(c=>c.id),[one.column,two.column,lower.column]);
+  const branchStep=(await aux(f,'advance',one)).destination;
+  const finish=(await aux(f,'advance',branchStep)).destination;
+  let state=await aux(f,'advance',finish);
+  assert.deepEqual(state.destination,start);assert.equal(state.finished,'branch');assert.deepEqual(state.progress.completed,[]);
+  const rewritten=await aux(f,'rewrite',step,{message:'Please use another example.'});
+  assert.deepEqual(rewritten.destination,step);
+  assert.equal(rewritten.progress.levels.result.columns[lower.column].origin.card,step.card);
+  assert.equal(cardAt(rewritten).feedback.length,1);
+  const mainFinish=(await aux(f,'advance',step)).destination;
+  state=await aux(f,'advance',mainFinish);assert.deepEqual(state.progress.completed,['result']);
+  await f.act('start',{level_id:'proof'});await f.act('understand_all',{level_id:'proof'});
+  const later=(await stateOf(f)).progress.levels.proof;
+  const saved=(await f.act('save_create')).saves[0];
+  state=await aux(f,'delete',step);lesson=state.progress.levels.result;
+  assert.deepEqual(state.destination,start);assert(!lesson.columns[lower.column]);assert.equal(lesson.columns.main.cards.length,1);
+  assert.equal(cardAt(state).understood,false);assert(lesson.columns[nested.column]);assert.deepEqual(state.progress.completed,[]);
+  assert.equal(state.level_status.proof,'hidden');assert.deepEqual(state.progress.levels.proof,later);
+  state=await f.act('understand_all');assert.deepEqual(state.progress.completed,['result','proof']);
+  state=await aux(f,'delete',one);assert.deepEqual(state.destination,start);
+  assert(!state.progress.levels.result.columns[nested.column]);assert(state.progress.levels.result.columns[two.column]);
+  await aux(f,'delete',start);
+  for(let i=0;i<30 && !(await stateOf(f)).progress.levels.result.columns.main.cards.length;i++) await new Promise(r=>setImmediate(r));
+  state=await stateOf(f);assert.equal(cardAt(state).kind,'opening');assert.notEqual(cardAt(state).id,start.card);
+  assert.equal(state.level_status.proof,'hidden');assert.deepEqual(state.progress.levels.proof,later);
+  state=await f.act('save_load',{save_id:saved.id});assert.deepEqual(state.progress.completed,['result','proof']);
+  assert(state.progress.levels.result.columns[nested.column]);assert(state.progress.levels.result.columns[lower.column]);
 });
 
-test('Guide and Chat use text replies, including when the player requests a drawing',async()=>{
-  const f=await setup();
-  await f.act('start');
-  await f.act('mode',{mode:'chat'});
-  const question='Draw a unit circle.';
-  const state=await f.act('message',{mode:'chat',message:question});
-  const {messages,chat}=state.progress.levels.result;
-  assert.equal(messages[0].content,'A short explanation.');
-  assert.deepEqual(chat.messages.map(message=>message.content),[question,'A short explanation.']);
-  assert.equal(f.calls.length,2);
-  for(const {options} of f.calls){
-    const body=JSON.parse(options.body);
-    assert.deepEqual(body.tools.map(tool=>tool.function.name),['update_learning_topic']);
-    const schema=JSON.parse(promptText(body).split('Return ONLY a JSON object matching this schema: ')[1]);
-    assert(!Object.hasOwn(schema.properties,'illustrations'));
-  }
-  const beforeRetry=(await f.engine.request('/api/game')).progress;
-  await assert.rejects(f.act('retry_image',{mode:'chat',message_index:1}),/Unknown action/);
-  assert.deepEqual((await f.engine.request('/api/game')).progress,beforeRetry);
-  assert.equal(f.calls.length,2);
-});
-
-test('a stale request for the retired drawing tool is rejected without changing progress',async()=>{
-  let calls=0;
-  const f=await setup({fetcher:async()=>{
-    calls++;
-    return Response.json({choices:[{finish_reason:'tool_calls',message:{
-      tool_calls:[{id:'old-call',type:'function',function:{name:'draw_math_illustration',arguments:'{}'}}]}}]});
+test('confirmed step survives failure and reload exactly once; failed branches allow editing their submitted text',async()=>{
+  let unavailable=false;
+  const f=await setup({fetcher:async(_,init)=>{
+    const {action}=contextOf(init);if(unavailable)return new Response(null,{status:503});
+    return finalResponse(JSON.stringify({kind:action==='start'?'opening':action==='branch'?'goal':'step',text:'Consider this example.'}));
   }});
-  const before=(await f.engine.request('/api/game')).progress;
-  await assert.rejects(f.act('start'),/Unknown tutor tool/);
-  assert.equal(calls,1);
-  assert.deepEqual((await f.engine.request('/api/game')).progress,before);
+  const start=(await f.act('start')).destination;
+  unavailable=true;await assert.rejects(aux(f,'advance',start));
+  let s=await stateOf(f);assert.equal(cardAt(s).understood,true);assert.equal(s.progress.levels.result.columns.main.cards.length,1);
+  const job=Object.values(s.progress.levels.result.pending)[0];assert.equal(job.error,'network');
+  const reloaded=await setup({storage:f.storage});
+  s=await reloaded.act('retry',{job:job.id});assert.equal(s.progress.levels.result.columns.main.cards.length,2);
+  assert.equal(cardAt(s,'main',0).understood,true);assert.equal(Object.keys(s.progress.levels.result.pending).length,0);
+  await assert.rejects(aux(f,'branch',start,{message:'first wording'}));
+  s=await stateOf(f);const failed=Object.values(s.progress.levels.result.pending)[0];assert.equal(failed.message,'first wording');
+  unavailable=false;s=await aux(f,'branch',start,{replace_job:failed.id,message:'edited topic'});
+  const child=s.progress.levels.result.columns[s.destination.column];assert.equal(child.topic,'edited topic');assert.equal(child.order,failed.order);
+  assert.equal(Object.keys(s.progress.levels.result.pending).length,0);
 });
 
-test('the public topic update precedes a Chat answer without adding player messages',async()=>{
-  const sent=Promise.withResolvers(),finish=Promise.withResolvers();
-  let calls=0;
-  const f=await setup({fetcher:async()=>{
-    if(++calls===1) return Response.json({choices:[{finish_reason:'tool_calls',message:{
-      tool_calls:[{id:'status',type:'function',function:{name:'update_learning_topic',arguments:JSON.stringify({topic:'The tangent relation'})}}]}}]});
-    sent.resolve(); await finish.promise;
-    return finalResponse(JSON.stringify({message:'Here is the relation.',understanding:none}));
-  }});
-  await f.act('mode',{mode:'chat'});
-  const pending=f.act('message',{mode:'chat',message:'Which lines are perpendicular?'});
-  await sent.promise;
-  const snapshot=await f.engine.request('/api/game');
-  assert.deepEqual(snapshot.pending_topic,{level_id:'result',mode:'chat',stage:'think',topic:'The tangent relation'});
-  finish.resolve();
-  const state=await pending;
-  assert.equal(state.progress.levels.result.chat.messages.length,2);
-  assert.equal(state.pending_topic,null);
-});
-
-test('old illustrated conversations load as text while original manual and recovery snapshots retain their attachments',async()=>{
-  const original=await setup();
-  await original.act('start');
-  await original.act('mode',{mode:'chat'});
-  await original.act('message',{mode:'chat',message:'What is the relation?'});
-  await original.act('mode',{mode:'guide'});
-  await original.act('understand_all');
-  const legacy=await original.engine.request('/api/save/export');
-  const guide=legacy.progress.levels.result;
-  const guideText=guide.messages[0].content;
-  const oldPng='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9cAAAAASUVORK5CYII=';
-  guide.messages[0].images=[{after_paragraph:0,alt:'Old diagram',data_url:oldPng}];
-  guide.messages[0].image_retry=true;
-  guide.chat.messages[1].content='';
-  guide.chat.messages[1].image={
-    alt:'A blue circle',
-    svg:'<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400"><rect width="640" height="400" fill="#fff"/><circle cx="100" cy="100" r="40" fill="none" stroke="#366f9a" stroke-width="2.5"/></svg>',
-  };
-  const id=crypto.randomUUID(), recoveryId=crypto.randomUUID();
-  const storage=new MemoryStorage();
-  const key=original.engine.storageKey;
-  const oldRecord=JSON.stringify({
-    storage_version:2,
-    state:{progress:legacy.progress,generation:1,
-      saves:{[id]:{id,label:legacy.label,created_at:legacy.created_at,completed_count:1,sequence:legacy.progress.revision}},
-      recovery:{[recoveryId]:{id:recoveryId,action:'save_import',created_at:legacy.created_at}}},
-    files:{[id]:legacy,[recoveryId]:legacy},
-  });
-  storage.setItem(key,oldRecord);
-  const reopened=await setup({storage});
-  const fresh=await setup();
-  function check(progress) {
-    const level=progress.levels.result;
-    assert.deepEqual(progress.completed,['result']);
-    assert.deepEqual(level.understanding,guide.understanding);
-    assert.equal(level.messages.length,guide.messages.length);
-    assert.equal(level.messages[0].content,guideText);
-    assert.equal(level.chat.messages.length,2);
-    assert.match(level.chat.messages[1].content,/A blue circle/);
-    assert.doesNotMatch(JSON.stringify(progress),/data:image|"(?:image|images|image_retry)":/);
-  }
-  check((await reopened.engine.request('/api/game')).progress);
-  check((await reopened.engine.request('/api/saves/'+id+'/download')).progress);
-  check((await reopened.engine.request('/api/save/export')).progress);
-  assert.equal(storage.getItem(key),oldRecord,'reading old snapshots must preserve the original data');
-  const loaded=await reopened.act('save_load',{save_id:id});
-  check(loaded.progress);
-  const recovered=await reopened.act('save_recover',{recovery_id:recoveryId});
-  check(recovered.progress);
-  const saved=await reopened.act('save_create');
-  const newId=saved.saves.find(record=>record.id!==id).id;
-  const {files}=JSON.parse(storage.getItem(key));
-  assert.deepEqual(files[id],legacy);
-  assert.deepEqual(files[recoveryId],legacy);
-  check(files[newId].progress);
-  check(files[loaded.save_recovery.id].progress);
-  const undone=await reopened.act('undo_action',{target_id:recovered.undo.id});
-  assert.deepEqual(undone.progress.completed,[]);
-  assert.doesNotMatch(JSON.stringify(undone.progress),/data:image|"(?:image|images|image_retry)":/);
-  check((await fresh.act('save_import',{save:legacy})).progress);
-  check((await fresh.engine.request('/api/save/export')).progress);
-  assert.equal(reopened.calls.length+fresh.calls.length,0);
-});
-
-test('a legacy portable save exceeding 16 MiB imports as a compact text save',async()=>{
-  // A valid PNG with a large ancillary text chunk, independent of any image provider.
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwNjYGAAE2AJp53qClAAAAAElFTkSuQmCC','base64');
-  const data=Buffer.alloc(4600000,97);data.write('Comment\0');
-  const chunk=Buffer.alloc(data.length+12);chunk.writeUInt32BE(data.length);chunk.write('tEXt',4);data.copy(chunk,8);
-  chunk.writeUInt32BE(0x06839c66,chunk.length-4); // CRC of the tEXt type and these fixed comment bytes.
-  const image='data:image/png;base64,'+Buffer.concat([png.subarray(0,-12),chunk,png.subarray(-12)]).toString('base64');
-  const f=await setup();
-  const save=await f.engine.request('/api/save/export');
-  const passage='First.\n\nSecond.\n\nThird.';
-  save.progress.levels.result={phase:'step',messages:[{role:'assistant',content:passage,
-    images:[0,1,2].map(after_paragraph=>({data_url:image,alt:'Example '+after_paragraph,after_paragraph}))}]};
-  assert(Buffer.byteLength(JSON.stringify(save))>16*1024*1024);
-  await f.act('save_import',{save});
-  const id=(await f.act('save_create')).saves[0].id;
-  const compact=await f.engine.request('/api/saves/'+id+'/download');
-  assert(Buffer.byteLength(JSON.stringify(compact))<16*1024);
-  const device=await setup();
-  const restored=await device.act('save_import',{save:compact});
-  assert.deepEqual(restored.progress.levels.result.messages,[{role:'assistant',content:passage}]);
-  assert.equal(f.calls.length+device.calls.length,0);
-});
-
-test('JSON mode retries an empty or malformed reply once without tools',async()=>{
-  for(const malformed of ['   ','{"message":}']){
-    let calls=0;
-    const f=await setup({fetcher:async(url,init)=>{
-      if(++calls===1) return finalResponse(malformed);
-      assert.equal(JSON.parse(init.body).tools,undefined);
-      return tutorReply();
+test('late generation cannot add a successor after deletion, rewrite, or a restored checkpoint',async()=>{
+  for(const invalidate of ['delete','rewrite','save_load']) {
+    const received=Promise.withResolvers(), reply=Promise.withResolvers();
+    const f=await setup({fetcher:async(_,init)=>{
+      const c=contextOf(init);
+      if(c.action==='advance'){received.resolve();await reply.promise;} // Deliberately ignore AbortSignal.
+      return finalResponse(JSON.stringify({kind:c.action==='advance'?'step':'opening',text:'Consider one variable.'}));
     }});
-    assert.equal((await f.act('start')).progress.levels.result.messages[0].content,'A short explanation.');
-    assert.equal(calls,2);
+    const start=(await f.act('start')).destination;
+    const save=(await f.act('save_create')).saves[0];
+    const pending=aux(f,'advance',start);await received.promise;
+    if(invalidate==='save_load')await f.act(invalidate,{save_id:save.id});
+    else await aux(f,invalidate,start,invalidate==='rewrite'?{message:'Use smaller steps.'}:{});
+    reply.resolve();await pending;
+    const s=await stateOf(f);assert(!s.progress.levels.result.columns.main.cards.some(card=>card.kind==='step'));
+    assert.deepEqual(s.progress.completed,[]);
   }
 });
-test('persistent blank JSON fails with a specific error after one retry',async()=>{
-  let calls=0;
-  const f=await setup({fetcher:async()=>{calls++;return finalResponse(' ');}});
-  await assert.rejects(f.act('start'),/empty or invalid JSON after one retry/);
-  assert.equal(calls,2);
-});
-test('JSON retry still rejects fabricated confirmation and leaves progress unchanged',async()=>{
-  let calls=0;const f=await setup({fetcher:async()=>{if(++calls===1)return Response.json({choices:[{finish_reason:'stop',message:{content:' '}}]});return tutorReply({understanding:{kind:'confirm',scope:'level',description:'invented',quote:'yes',level_id:'result'}});}});
-  const before=(await f.engine.request('/api/game')).progress;
-  await assert.rejects(f.act('start'),/Confirmation/);assert.deepEqual((await f.engine.request('/api/game')).progress,before);
-});
 
-
-test('fenced JSON final replies parse without a second provider call',async()=>{
-  let calls=0;
-  const f=await setup({fetcher:async()=>{
-    calls++;
-    return finalResponse('```json\n'+JSON.stringify(answer())+'\n```');
+test('language restarts one pending action, preserving its target and the original card language',async()=>{
+  const waiting=Promise.withResolvers(), late=Promise.withResolvers();
+  const f=await setup({fetcher:async(_,init)=>{
+    const c=contextOf(init);
+    if(c.action==='branch'&&c.language==='English'){waiting.resolve();await late.promise;}
+    return finalResponse(JSON.stringify({kind:c.action==='branch'?'goal':'opening',text:c.language==='中文'?'理解平方。':'Understand a square.'}));
   }});
-  const result=await f.act('start');
-  assert.equal(calls,1);
-  assert.equal(result.progress.levels.result.messages[0].content,'A short explanation.');
+  const start=(await f.act('start')).destination;
+  const pending=aux(f,'branch',start,{message:'a square'});await waiting.promise;
+  await f.act('language',{language:'中文'});late.resolve();const result=await pending;
+  assert(result.destination);const s=await stateOf(f),lesson=s.progress.levels.result;
+  assert.equal(lesson.columns.main.cards[0].language,'English');assert.equal(Object.keys(lesson.columns).length,2);
+  assert.equal(lesson.columns[result.destination.column].cards[0].language,'中文');
+  const manual=await exportSave(f);await f.act('language',{language:'English'});
+  assert.equal((await f.act('save_import',{save:manual})).progress.language,'English');
+});
+
+test('current-format imports bind to the exact game, validate the tree, preserve backups and reject old formats',async()=>{
+  const f=await setup();const start=(await f.act('start')).destination;
+  const child=(await aux(f,'branch',start,{message:'topic'})).destination.column;
+  const original=await exportSave(f);
+  for(const change of [s=>s.schema=2,s=>s.snapshot_digest='different',s=>s.progress.levels.result.columns[child].origin.column=child,
+    s=>s.progress.completed=['proof'],s=>s.progress.levels.result.columns.main.cards[0].feedback=[{text:'corrupt'}]]) {
+    const invalid=structuredClone(original);change(invalid);
+    await assert.rejects(f.act('save_import',{save:invalid}));assert.deepEqual((await exportSave(f)).progress,original.progress);
+  }
+});
+
+test('opening and next-card preparation remains invisible and is reused on the matching action',async()=>{
+  const f=await setup();await stateOf(f);
+  f.engine.prepare('result');await new Promise(r=>setImmediate(r));
+  assert.equal(f.calls.length,1);assert.deepEqual((await stateOf(f)).progress.levels,{});
+  const start=(await f.act('start')).destination;assert.equal(f.calls.length,1);
+  f.engine.prepare('result');await new Promise(r=>setImmediate(r));
+  assert.equal(f.calls.length,2);assert.equal(cardAt(await stateOf(f)).understood,false);
+  await aux(f,'advance',start);assert.equal(f.calls.length,2);
+});
+
+test('literal LaTeX JSON delimiters are repaired only within card text; fabricated fields and multi-sentence replies fail',async()=>{
+  const f=await setup({fetcher:async()=>finalResponse(String.raw`{"kind":"opening","text":"Consider \(x=\frac{1}{2}\)."}`)});
+  const start=await f.act('start');assert.equal(cardAt(start).text,String.raw`Consider \(x=\frac{1}{2}\).`);assert.equal(f.calls.length,1);
+  for(const raw of ['{"kind":"opening","text":"A fact. Another fact."}','{"kind":"opening","text":"One fact.","complete":true}','broken']){
+    const bad=await setup({fetcher:async()=>finalResponse(raw)});await assert.rejects(bad.act('start'));
+    const s=await stateOf(bad);assert.equal(bad.calls.length,2);assert.equal(s.progress.levels.result.columns.main.cards.length,0);
+    assert.deepEqual(s.progress.completed,[]);assert.equal(Object.values(s.progress.levels.result.pending)[0].error,'tutorFormat');
+  }
+});
+
+test('only a dedicated question may finish, after a teaching step; clarifying a finish returns to a teaching step',async()=>{
+  const f=await setup({fetcher:async(_,init)=>{
+    const c=contextOf(init), repair=JSON.parse(init.body).messages.length>1;
+    let kind=c.action==='start'?'opening':c.action==='branch'?'goal':'finish',text='Understand one square.';
+    if(c.action==='advance' && c.target.kind==='goal'){if(repair)kind='step';}
+    else if(c.action==='advance')text=repair?'Do you now understand the branch goal?':'For example, zero is real; do you understand the goal?';
+    else if(c.action==='rewrite')kind=repair?'step':'finish';
+    return finalResponse(JSON.stringify({kind,text}));
+  }});
+  const start=(await f.act('start')).destination;
+  const goal=(await aux(f,'branch',start,{message:'an example'})).destination;
+  let state=await aux(f,'advance',goal);const step=state.destination;
+  assert.equal(cardAt(state,goal.column).kind,'step');
+  state=await aux(f,'advance',step);const finish=state.destination;
+  assert.equal(cardAt(state,goal.column).text,'Do you now understand the branch goal?');
+  state=await aux(f,'rewrite',finish,{message:'Why zero?'});
+  assert.equal(cardAt(state,goal.column).kind,'step');assert.equal(cardAt(state,goal.column).understood,false);
+  state=await aux(f,'advance',finish);assert.equal(state.finished,undefined);
+  assert.equal(cardAt(state,goal.column).kind,'finish');
+  state=await aux(f,'advance',state.destination);assert.equal(state.finished,'branch');assert.deepEqual(state.destination,start);
+});
+
+test('valid JSON control escapes recover literal TeX commands inside math without changing genuine whitespace',async()=>{
+  const fixtures=[
+    [String.raw`{"kind":"opening","text":"Compare $\theta$, $\rho$, and $x\neq y$."}`,
+      String.raw`Compare $\theta$, $\rho$, and $x\neq y$.`],
+    [String.raw`{"kind":"opening","text":"Read $$\frac{\beta}{\tau}\rightarrow\nabla f$$."}`,
+      String.raw`Read $$\frac{\beta}{\tau}\rightarrow\nabla f$$.`],
+    [String.raw`{"kind":"opening","text":"Read \\(\nu+\\theta\\) and \\[\right|\rho\right|\\]."}`,
+      String.raw`Read \(\nu+\theta\) and \[\right|\rho\right|\].`],
+    [String.raw`{"kind":"opening","text":"Read \\begin{aligned}x&=\theta\\end{aligned}."}`,String.raw`Read \begin{aligned}x&=\theta\end{aligned}.`],
+    [JSON.stringify({kind:'opening',text:'Read\nnext\tword\rhere and $x+\ny+\tz$.'}),'Read\nnext\tword\rhere and $x+\ny+\tz$.'],
+    [String.raw`{"kind":"opening","text":"Read\ntext\trho and $x+\u000ay+\\rho$."}`,'Read\ntext\trho and $x+\ny+\\rho$.'],
+    [String.raw`{"kind":"opening","text":"Read\nthis \(x=\theta\) now."}`,'Read\nthis '+String.raw`\(x=\theta\) now.`]
+  ];
+  for(const [raw,expected] of fixtures) {
+    const f=await setup({fetcher:async()=>finalResponse(raw)});
+    assert.equal(cardAt(await f.act('start')).text,expected);assert.equal(f.calls.length,1);
+  }
 });

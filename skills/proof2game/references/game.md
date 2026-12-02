@@ -45,34 +45,28 @@ snapshot. Correct a translation-only defect in the game translation.
 
    Omit `--paper-metadata` for an unpublished project. Omit `--source-bindings`
    when there are no external citations. The browser tutor uses
-   `deepseek-flash` for Guide and Chat replies.
+   `deepseek-flash` for main and branch cards.
+
+## Check delivery locally
+
+Serve the exported directory on loopback and exercise the player-facing site, including under a repository subpath. Check the public paper’s original title, authors and exact version. Open the English map without a key, focus the next house, and verify that entering it opens AI Connection. Confirm that the official application link opens separately.
+
+Use a real DeepSeek key in the browser. Verify the key and generate an opening card and a branch goal. Confirm that requests use the designated model on DeepSeek’s official host, that the player’s account pays for usage, and that the key stays out of the site and progress files. Reload and check the connection and saved card tree. The opt-in WebKit check accepts an exported directory and reads `DEEPSEEK_API_KEY` from the local environment.
+
+```sh
+node skills/proof2game/scripts/check_live_tutor.js "$OUTPUT/game-site"
+```
+
+Check the exported site in portrait, using iPhone 15 as the phone layout reference. Exercise the map’s full-screen canvas, focal zoom, drag and two-tap house entry. Inspect Original and Card Canvas in both languages, including mixed prose and math, short inline formulas, local scrolling of oversized formulas, internal reference round trips and external citations.
+
+On the main line and a branch, confirm individual cards and check the successor below. Rewrite a leaf with attached branches. Test multiple topics from one card, nested branches, the ordered outgoing goal menu and the return to the exact origin after a branch finishes. Drag vertically through the current column and horizontally between columns. Test typed input and Chinese IME composition with the mobile keyboard visible.
+
+Complete a level from each supported entry, the main finish card and Original. After progressing to a later level, revisit the earlier level and delete a main card with the two-click ×. Verify exact subtree pruning, a waiting predecessor or a fresh main opening, temporary locking of subsequent levels and recovery of their existing records on recompletion. Deleting a branch goal returns to the origin and preserves independent branches.
+
+Exercise a failed generation, retained feedback, retry, a pending language switch, and a late result after deletion or restoration. Simulate credential rejection during a branch or rewrite request, replace and verify the key, and confirm a single eventual result. Verify card trees and confirmations across automatic, manual and portable saves, including load/import backup and recovery, delete/undo and rejection of old, invalid or mismatched saves. Record outcomes and distinguish real provider traffic, browser emulation and physical-device results.
 
 ## Publish the website
 
-Register the website directory and the exporter’s `artifact_sha256` with the
-guided delivery ledger. Deliver the checked site to the author. Deploy to GitHub
-Pages only when authorized for that game. Share the HTTPS URL ending in a
-slash. One site is tied to one original version and one approved snapshot.
-A new version of the original leaves that site and its saves intact. A
-separately requested game for the new manuscript gets its own deployment.
+After local acceptance, register the website directory and the exporter’s `artifact_sha256` with the delivery ledger and deliver it to the author. The author chooses whether and when to deploy. With authorization for a specific game, publish only the game website and share its HTTPS URL ending in a slash. Each site belongs to one original version and approved snapshot.
 
-Publish only the game website. The directory includes the bilingual game
-content and figures needed to play. External sources appear as links only.
-The site excludes external reference PDFs, reference text and transcriptions,
-source bindings, approvals, review records, original uploads and player
-saves. Use the DOI of the cited edition or its official HTTPS record, with
-verified locators retained in the game.
-
-## Check delivery
-
-Open the published GitHub Pages link directly in a browser, including when hosted under a repository subpath. For public literature, verify the original title, authors and exact version. The map must load without an API key or a local service.
-
-Use AI Connection to verify the player’s DeepSeek key. Check that a player can focus the next house before verification and enter it once the tutor connection succeeds. Check key replacement, clearing and insufficient balance. Keep the key out of saves, downloads and deployments.
-
-Check that each visible road follows the manuscript tree, including branches from a proof to its direct child statements. Verify the first house, the reveal of a new road and house, and the full village after the final level. Restore earlier progress and check that Continue learning focuses the next open house in manuscript order.
-
-On portrait iPhone Safari and Android Chrome, check map gestures, wide formulas and the keyboard. Verify that returning to a level restores its panel, reading position and Chat draft for the current page session. Check both languages, passage confirmations, manual save, delete/undo, restore after load/import and cross-device conversation history. Same-origin tabs share browser storage; reject stale writes. Different browsers and devices use separate storage and can transfer progress through a downloaded save. Imports of existing same-snapshot local-runtime saves remain supported. No credentials are transferred.
-
-JSON mode may return blank content even with `finish_reason=stop`. Keep the runtime’s bounded JSON recovery and exact post-reply validation; distinguish provider/format failures from network failures without logging keys or reply content. Same-origin snapshot reads must retain login cookies on private hosting.
-
-On the deployed URL, use Safari and an available verified key to request a Guide explanation and a Chat reply. Reload and check that the messages and progress are restored. When upgrading a game, open a previous same-snapshot save and check its text and learning state. Unit tests and synthetic API responses do not establish live provider availability. Record precisely which checks ran. Existing published games and their saves are left intact; re-export or deployment of a specific game requires its author's authorization.
+Keep external reference PDFs and transcriptions, source bindings, approvals, review records, original uploads and player saves out of the site. Include bilingual game content and figures needed to play. Link to the DOI of the cited edition or its official HTTPS record with the verified locators.

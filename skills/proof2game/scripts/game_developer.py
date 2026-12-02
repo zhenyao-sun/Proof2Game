@@ -21,6 +21,7 @@ from state import default_models
 TUTOR_MODEL, TUTOR_REASONING = default_models()["tutor"]
 BROWSER_FILES = (
     'app.js', 'style.css', 'browser-entry.mjs', 'browser-engine.mjs',
+    'card-tree.mjs', 'card-tutor.mjs', 'card-view.mjs',
     'level-tree.mjs', 'ai-connection.mjs', 'save-store.mjs',
 )
 
@@ -637,13 +638,11 @@ def site_digest(inventory):
 def browser_assets():
     runtime = Path(__file__).resolve().parents[1] / 'assets/game-runtime'
     assets = {name: (runtime / name).read_bytes() for name in BROWSER_FILES}
-    repo = Path(__file__).resolve().parents[3]
-    assets['tutor.webp'] = (repo / 'docs/agents/tutor.webp').read_bytes()
     assets['index.html'] = (runtime / 'browser.html').read_bytes()
     release = (Path(__file__).resolve().parents[3] / 'VERSION').read_text(encoding='ascii').strip()
     for name in ['index.html', *BROWSER_FILES]:
         text = assets[name].decode('utf-8')
-        for dependency in (*BROWSER_FILES, 'tutor.webp'):
+        for dependency in BROWSER_FILES:
             text = text.replace('./' + dependency, './' + dependency + '?v=' + release)
         assets[name] = text.encode('utf-8')
     assets['.nojekyll'] = b''

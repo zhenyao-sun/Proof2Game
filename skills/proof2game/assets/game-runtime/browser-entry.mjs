@@ -1,4 +1,5 @@
 import {loadBrowserGame} from './browser-engine.mjs';
+import {createCardView} from './card-view.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('ai-dialog');
@@ -141,6 +142,7 @@ try {
     $('paper-byline').textContent = result.game.paper.authors.join(', ')+' · '+result.game.paper.version;
     $('paper-credit').hidden = false;
   }
+  window.createProof2GameCardView = createCardView;
   await import('./app.js');
 } catch(error) {
   const target = $('global-error'); target.hidden = false; target.textContent = error.message;
