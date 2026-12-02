@@ -90,11 +90,12 @@ node skills/proof2game/scripts/check_live_tutor.js "$OUTPUT/game-site"
 
 Check the exported site in portrait, using iPhone 15 as the phone layout reference. Inspect the map with the browser controls visible and with reduced browser chrome. Verify the brand and Settings at the top corners and progress and Continue at the bottom corners. Open Settings and check language, saves and connection. Exercise the full-screen canvas, focal zoom, drag and two-tap house entry. Inspect Original and Card Canvas in both languages, including mixed prose and math, short inline formulas, local scrolling of oversized formulas, internal reference round trips and external citations.
 
-On a game with references, use a question about a named definition or formula
-outside the active component. Inspect the tutor request for the exact edition,
-physical page and source text, and compare the generated card against the PDF.
-Test an absent locator and a rewrite with a different question. Verify that
-changed Markdown and incomplete page sequences are rejected by the exporter.
+Check that explaining the manuscript's own rule does not send an unrelated
+excerpt. Then ask about a named definition or formula in a reference. Inspect
+the edition, physical page and excerpt sent to the tutor, and compare the
+generated card with the PDF. Exercise an absent locator. Check that confirming
+a branch answer produces a separate finish card and that confirming it returns
+to its origin.
 
 On the main line and a branch, confirm individual cards and check the successor below. Rewrite a leaf with attached branches. Test multiple topics from one card, nested branches, the ordered outgoing goal menu and the return to the exact origin after a branch finishes. Drag vertically through the current column and horizontally between columns. Test typed input and Chinese IME composition with the mobile keyboard visible.
 

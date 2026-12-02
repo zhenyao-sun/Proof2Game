@@ -80,23 +80,21 @@ function contentLocators(block) {
 
 const safeBlock = block => !/\[unclear\]|^<!-- blank page -->$/im.test(block);
 
-export function lookupReferenceEvidence(game,pages,level,column,card,job) {
+export function lookupReferenceEvidence(game,pages,column,job) {
   if(job.action==='branch')return {evidence:[],unavailable:false};
   const input = job.message || '';
   const topic = column.topic || '';
-  const cardText = card?.text || '';
-  const manuscript = [level.component_tex || level.text,level.statement,...(level.context || []).map(c=>c.text)].join('\n');
   const references = game.references || [];
   const namedByInput = references.filter(ref=>namesReference(input,ref));
   const named = namedByInput.length ? namedByInput : references.filter(ref=>namesReference(topic,ref));
-  const candidates = named.length ? named : references.filter(ref=>namesReference(cardText+'\n'+manuscript,ref));
+  if (!named.length) return {evidence:[],unavailable:false};
   const inputLocators = queryLocators(input);
   const requested = inputLocators.length || namedByInput.length ? inputLocators : queryLocators(topic);
   const pageIn = text=>Number(text.match(/(?:\b(?:pdf\s+)?p(?:age)?\.?\s*|第\s*)(\d+)\b/i)?.[1] || 0);
   const explicitPage = pageIn(input) || (namedByInput.length || inputLocators.length ? 0 : pageIn(topic));
   const ranked = [];
-  for (const ref of candidates) {
-    const locators = requested.length ? requested : queryLocators(cardText);
+  for (const ref of named) {
+    const locators = requested;
     const defaultPages = new Set((ref.locations || []).flatMap(loc=>loc.physical_pages || [loc.page]));
     const knownPages = new Set((ref.locations || []).filter(loc=>queryLocators(loc.label).some(label=>locators.includes(label)))
       .flatMap(loc=>loc.physical_pages || [loc.page]));

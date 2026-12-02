@@ -273,6 +273,7 @@ test('browser loader bounds parallel downloads and rejects modified manuscript f
 
 test('branch continuation and rewrite receive the exact cited page, never unchecked OCR',async()=>{
   const value=fixtureGame();
+  value.levels[0].text=String.raw`A walker follows a local rule, and a later construction cites \cite{SyntheticRef}.`;
   value.references=[
     {key:'SyntheticRef',version:'v3',title:'Exact Edition',pages:2,default_page:1,locations:[{label:'Definition 1.2',physical_pages:[2]}]},
     {key:'Elsewhere',version:'v1',title:'Another source',pages:1,default_page:1,locations:[]}
@@ -285,10 +286,15 @@ test('branch continuation and rewrite receive the exact cited page, never unchec
     ['Elsewhere',[{page:1,blocks:['**Definition 1.2.** Not the requested edition.']}]]
   ]);
   const f=await setup({game:value,references});
+  const requests=()=>f.calls.map(call=>contextOf(call.options));
   const start=await f.act('start');
+  assert.equal(requests().at(-1).reference_evidence,undefined,'a citation in the lesson does not make the opening a literature query');
+  const local=await aux(f,'advance',start.destination);
+  assert.equal(requests().at(-1).reference_evidence,undefined,'an ordinary next step uses the manuscript');
+  await aux(f,'rewrite',local.destination,{message:'Explain this local rule more slowly.'});
+  assert.equal(requests().at(-1).reference_evidence,undefined,'rewriting a local fact does not use unrelated OCR');
   const goal=await aux(f,'branch',{column:'main',card:cardAt(start).id},
     {message:'SyntheticRef 的定义 1.2 是什么？'});
-  const requests=()=>f.calls.map(call=>contextOf(call.options));
   assert.equal(requests().at(-1).reference_evidence,undefined,'the branch goal only states the question');
   const step=await aux(f,'advance',goal.destination);
   const [excerpt]=requests().at(-1).reference_evidence;
@@ -461,11 +467,15 @@ test('literal LaTeX JSON delimiters are repaired only within card text; fabricat
 });
 
 test('only a dedicated question may finish, after a teaching step; clarifying a finish returns to a teaching step',async()=>{
+  let mixedKind='step';
   const f=await setup({fetcher:async(_,init)=>{
     const c=contextOf(init), repair=JSON.parse(init.body).messages.length>1;
     let kind=c.action==='start'?'opening':c.action==='branch'?'goal':'finish',text='Understand one square.';
     if(c.action==='advance' && c.target.kind==='goal'){if(repair)kind='step';}
-    else if(c.action==='advance')text=repair?'Do you now understand the branch goal?':'For example, zero is real; do you understand the goal?';
+    else if(c.action==='advance'){
+      if(!repair)kind=mixedKind;
+      text=repair?'Do you now understand the branch goal?':'For example, zero is real; do you understand the goal?';
+    }
     else if(c.action==='rewrite')kind=repair?'step':'finish';
     return finalResponse(JSON.stringify({kind,text}));
   }});
@@ -477,6 +487,7 @@ test('only a dedicated question may finish, after a teaching step; clarifying a 
   assert.equal(cardAt(state,goal.column).text,'Do you now understand the branch goal?');
   state=await aux(f,'rewrite',finish,{message:'Why zero?'});
   assert.equal(cardAt(state,goal.column).kind,'step');assert.equal(cardAt(state,goal.column).understood,false);
+  mixedKind='finish';
   state=await aux(f,'advance',finish);assert.equal(state.finished,undefined);
   assert.equal(cardAt(state,goal.column).kind,'finish');
   state=await aux(f,'advance',state.destination);assert.equal(state.finished,'branch');assert.deepEqual(state.destination,start);
