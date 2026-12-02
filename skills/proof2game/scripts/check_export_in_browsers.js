@@ -88,6 +88,15 @@ async function check(type,device) {
     assert.equal(await page.evaluate(()=>document.documentElement.lang),'en');
     const dimensions=await $('#map-scroll').boundingBox();
     assert(dimensions.height>dimensions.width && dimensions.height>page.viewportSize().height*.9);
+    const [brand,settings,progress,next]=await Promise.all(
+      ['.wordmark','#map-settings-toggle','.intro','#next-level'].map(selector=>$(selector).boundingBox())
+    );
+    const size=page.viewportSize();
+    assert(brand.x<30 && settings.x+settings.width>size.width-30 && Math.abs(brand.y-settings.y)<2);
+    assert(progress.x<30 && next.x+next.width>size.width-30);
+    assert(Math.abs(progress.y+progress.height-next.y-next.height)<2 && next.y+next.height>size.height-30);
+    await $('#map-settings-toggle').click();await expect($('#connection-check')).toBeVisible();
+    await $('#map-settings-toggle').press('Escape');await expect($('#connection-check')).not.toBeVisible();
     await $('#next-level').click();await openHouse(level);
     await expect($('#ai-dialog')).toBeVisible();
     await expect($('#ai-providers a')).toHaveAttribute('target','_blank');
@@ -98,6 +107,16 @@ async function check(type,device) {
     await expect($('.mobile-panels button')).toHaveCount(2);
     await expect($('#card-list .equation-frame[data-scroll-hint]')).toHaveCount(1);
     const formula=$('#card-list .equation-frame[data-scroll-hint] > :first-child');
+    const distance=await formula.evaluate(scroller=>{
+      const frame=scroller.parentElement, before=document.createElement('span');
+      const line=document.createElement('span');
+      line.style.whiteSpace='nowrap';
+      before.className='equation-baseline';
+      frame.style.maxWidth='50%';frame.before(line);line.append('M',before,frame,'M');
+      const distance=Math.abs(scroller.querySelector('.equation-baseline').getBoundingClientRect().bottom-before.getBoundingClientRect().bottom);
+      line.before(frame);line.remove();frame.style.removeProperty('max-width');return distance;
+    });
+    assert(distance<1.5,'scrollable inline math should share the adjacent text baseline; distance='+distance);
     await drag(-80,0,formula);
     assert(await formula.evaluate(el=>el.scrollLeft>0));
     await expect($('#branch-menu')).not.toBeVisible();
@@ -106,8 +125,11 @@ async function check(type,device) {
     const cornersXY=await cards.first().locator('button').evaluateAll(nodes=>Object.fromEntries(nodes.map(node=>{
       const box=node.getBoundingClientRect();return [node.dataset.action,[box.x,box.y]];
     })));
-    assert(cornersXY.delete[0]<cornersXY.branch[0] && cornersXY.delete[1]<cornersXY.rewrite[1] &&
-      cornersXY.rewrite[0]<cornersXY.advance[0] && cornersXY.branch[1]<cornersXY.advance[1]);
+    assert(cornersXY.delete[0]<cornersXY.branch[0] && cornersXY.delete[1]===cornersXY.branch[1] &&
+      cornersXY.rewrite[0]<cornersXY.advance[0] && cornersXY.rewrite[1]===cornersXY.advance[1] &&
+      cornersXY.branch[0]===cornersXY.advance[0] && cornersXY.branch[1]<cornersXY.advance[1]);
+    const textRect=await cards.first().locator('.card-text').boundingBox();
+    assert(textRect.x+textRect.width<cornersXY.delete[0]);
     stage='branch retry on replaced credential';
     rejectBranch=true;
     await typeInput('branch','the first example');
@@ -121,9 +143,21 @@ async function check(type,device) {
     await expect(cards.last().locator('.card-text')).toContainText('nested');
     const nestedLesson=(await api()).progress.levels[level];
     const nestedColumn=Object.values(nestedLesson.columns).find(col=>col.topic==='a nested example');
+    stage='interactive column movement and snap-back';
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const panel=await $('#card-viewport').boundingBox();
+    const pointer={x:panel.x+panel.width/2,y:panel.y+panel.height-28};
+    await page.mouse.move(pointer.x,pointer.y);await page.mouse.down();
+    await page.mouse.move(pointer.x+18,pointer.y,{steps:4});
+    assert.equal(await $('#card-viewport').evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m41),18);
+    await expect($('#column-preview article').first()).toContainText('the first example');
+    await expect($('#card-viewport')).toHaveAttribute('data-column',nestedColumn.id);
+    await page.mouse.up();await expect($('#column-preview')).not.toBeVisible();
+    await expect($('#card-viewport')).toHaveAttribute('data-column',nestedColumn.id);
     await drag(75,0,cards.last().locator('.card-text'),true);
     await expect($('#card-viewport')).toHaveAttribute('data-column',nestedColumn.origin.column);
     await expect($('#card-viewport')).toHaveAttribute('data-anchor',nestedColumn.origin.card);
+    await page.emulateMedia({reducedMotion:'reduce'});
     await corners('advance').click();await expect(cards.last().locator('article')).toHaveAttribute('data-kind','finish');
     await corners('advance').click();await expect($('#card-viewport')).toHaveAttribute('data-anchor',firstId);
     await expect(corners('rewrite')).toBeVisible();
@@ -131,8 +165,18 @@ async function check(type,device) {
     await typeInput('branch','the second example');await expect(cards.last().locator('.card-text')).toContainText('second');await back();
     await corners('advance').click();await expect(cards).toHaveCount(2);
     await typeInput('branch','from below');await expect(cards.last().locator('.card-text')).toContainText('below');await back();
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const leftPane=await $('#card-viewport').boundingBox(), centerX=leftPane.x+leftPane.width/2, bottomY=leftPane.y+leftPane.height-28;
+    await page.mouse.move(centerX,bottomY);await page.mouse.down();
+    await page.mouse.move(centerX-22,bottomY,{steps:4});
+    assert.equal(await $('#card-viewport').evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m41),-22);
+    await expect($('#column-preview .branch-target')).toHaveCount(3);
+    await expect($('#branch-menu')).not.toBeVisible();
+    await page.mouse.up();await expect($('#column-preview')).not.toBeVisible();
+    await expect($('#branch-menu')).not.toBeVisible();
     await drag(-85,0,cards.last().locator('.card-text'));
     await expect($('#branch-targets button')).toHaveCount(3);
+    await page.emulateMedia({reducedMotion:'reduce'});
     const goals=await $('#branch-targets button').allTextContents();
     assert(goals[0].includes('first')&&goals[1].includes('second')&&goals[2].includes('below'));
     await $('#branch-targets button').first().click();
@@ -151,7 +195,8 @@ async function check(type,device) {
     await $('#cancel-input').click();
     await $('#mobile-content').click();await $('#understand-all').click();
     await expect($('#level-dialog')).not.toBeVisible();
-    await $('#save-game').click();await expect($('#save-toast')).toContainText('saved',{ignoreCase:true});
+    await $('#map-settings-toggle').click();await $('#save-game').click();
+    await expect($('#save-toast')).toContainText('saved',{ignoreCase:true});
     if(second) {
       await openHouse(second);await expect(cards).toHaveCount(1);await $('#close-level-small').click();
     }
@@ -172,9 +217,10 @@ async function check(type,device) {
     if(reference) await expect(cards.first().locator('.reference-locked')).toContainText('Locked');
     if(second) assert(locked.progress.levels[second].columns.main.cards.length);
     await $('#close-level-small').click();await expect($('.level-node')).toHaveCount(1);
-    await $('#open-saves').click();await $('#save-list button').first().click();await expect($('#save-toast')).toContainText('Loaded');
+    await $('#map-settings-toggle').click();await $('#open-saves').click();
+    await $('#save-list button').first().click();await expect($('#save-toast')).toContainText('Loaded');
     await expect($('.level-node')).toHaveCount(2);
-    await $('#language-map').selectOption('中文');await openHouse(level);
+    await $('#map-settings-toggle').click();await $('#language-map').selectOption('中文');await openHouse(level);
     await expect($('#mobile-canvas')).toHaveText('卡片画布');await expect(corners('advance')).toBeVisible();
     stage='delete entire main tree and regenerate in Chinese';
     await corners('delete',0).click();await expect(corners('delete',0)).toHaveText('确认');await corners('delete',0).click();
@@ -208,6 +254,20 @@ async function check(type,device) {
     assert(await $('#card-viewport').evaluate(el=>el.scrollTop)>0);
     await expect($('#card-viewport')).toHaveAttribute('data-column','main');
     assert.deepEqual(problems,[]);assert(!JSON.stringify(await api()).includes('synthetic-replacement'));
+    stage='compact viewport and standalone safe areas';
+    await $('#close-level-small').click();
+    for (const [height,top,bottom] of [[696,0,0],[852,59,34]]) {
+      await page.setViewportSize({width:393,height});
+      await page.waitForFunction(h=>Math.abs(document.getElementById('map-scroll').clientHeight-h)<2,height);
+      await $('.game-shell').evaluate((shell,insets)=>{
+        shell.style.setProperty('--safe-top',insets[0]+'px');
+        shell.style.setProperty('--safe-bottom',insets[1]+'px');
+      },[top,bottom]);
+      const toolbar=await $('#map-settings-toggle').boundingBox(), counter=await $('.intro').boundingBox();
+      assert(toolbar.y>=top+12 && toolbar.y<top+29);
+      const gap=height-counter.y-counter.height;
+      assert(gap>=bottom+12 && gap<bottom+29,'incorrect progress safe area, bottom gap '+gap);
+    }
     console.log(JSON.stringify({browser:type.name(),viewport:page.viewportSize(),checks:'portrait, map, formulas, branches, rewrite, pruning, retry, saves and language',requests:requests.length}));
   } catch(error) {
     const details=await page?.evaluate(()=>({level:location.search,column:document.querySelector('#card-viewport')?.dataset.column,

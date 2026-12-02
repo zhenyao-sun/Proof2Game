@@ -97,11 +97,15 @@ assert.equal(macroValue,'\\mathbb{R}');checks++;
 // rendered contents actually exceed the available width.
 const scrollBox = {
  clientWidth: 220, scrollWidth: 380, attributes: {},
+ querySelector(name){return name==='.equation-baseline'?{getBoundingClientRect:()=>({bottom:22})}:null;},
  setAttribute(name,value){this.attributes[name]=value;},
  removeAttribute(name){delete this.attributes[name];if(name==='tabindex')delete this.tabIndex;},
 };
+const inlineStyle = new Map();
 const frame = {
  firstElementChild:scrollBox, dataset:{},
+ getBoundingClientRect:()=>({bottom:28}),
+ style:{setProperty:(name,value)=>inlineStyle.set(name,value),removeProperty:name=>inlineStyle.delete(name)},
  hasAttribute(name){return name==='data-scroll-hint' && 'scrollHint' in this.dataset;},
 };
 const layoutContext = {
@@ -115,6 +119,7 @@ function checkScrollHint(width, expected){
  assert.equal('scrollHint' in frame.dataset,expected);
  assert.equal(scrollBox.tabIndex,expected?0:undefined);
  assert.equal(scrollBox.attributes['aria-label'],expected?'formulaScroll':undefined);
+ assert.equal(inlineStyle.get('--inline-baseline-shift'),expected?'-6px':undefined);
  checks++;
 }
 checkScrollHint(220,true);

@@ -16,8 +16,18 @@
 <body class="board-game card-game">
   <div class="game-shell">
   <header class="topbar">
-    <a class="wordmark" data-i18n-label="home" href="./" aria-label="Proof2Game home"><span class="brand-mark" aria-hidden="true">✳</span> Proof2Game<span class="brand-dot">.</span></a>
-    <div class="header-tools"><select id="language-map" class="plain-button language-menu" aria-label="Language" hidden><option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option></select><div class="save-tools"><button id="save-game" data-i18n="saveGame" class="plain-button" type="button">Save game</button><button id="open-saves" data-i18n="savedGames" class="plain-button" type="button">Saved games</button></div><button id="connection-check" class="connection-button" type="button" title="AI Connection">AI Connection <span id="connection-state">·</span></button><span class="local-pill"><i></i><span data-i18n="local">Saved on this device</span></span></div>
+    <a class="wordmark" data-i18n-label="home" href="./" aria-label="Proof2Game home"><span class="brand-mark" aria-hidden="true">✳︎</span> Proof2Game<span class="brand-dot">.</span></a>
+    <details class="map-settings" id="map-settings">
+      <summary id="map-settings-toggle"><span data-i18n="mapSettings">Settings</span><span class="map-connection-dot" aria-hidden="true"></span></summary>
+      <div class="map-settings-panel">
+        <select id="language-map" class="plain-button language-menu" aria-label="Language" hidden>
+          <option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option>
+        </select>
+        <button id="save-game" data-i18n="saveGame" class="plain-button" type="button">Save game</button>
+        <button id="open-saves" data-i18n="savedGames" class="plain-button" type="button">Saved games</button>
+        <button id="connection-check" class="connection-button" type="button" title="AI Connection"><span data-i18n="checkConnection">AI Connection</span><span id="connection-state">·</span></button>
+      </div>
+    </details>
   </header>
   <div id="save-toast" class="save-toast" role="status" hidden></div>
   <main>
@@ -26,7 +36,7 @@
       <p id="paper-byline" class="paper-byline"></p>
     </section>
     <section class="intro">
-      <div><h1 data-i18n="map">Level map</h1></div>
+      <h1 class="sr-only" data-i18n="map">Level map</h1>
       <div class="progress-card" aria-live="polite"><span class="progress-label" data-i18n="journey">Levels completed</span><strong id="progress-count">—</strong><div class="progress-track"><span id="progress-fill"></span></div></div>
     </section>
     <div id="global-error" role="alert" class="notice error" hidden></div>
@@ -66,7 +76,10 @@
       </section>
       <section id="card-canvas" aria-label="Card Canvas" data-i18n-label="canvas">
         <header class="column-heading"><strong id="column-name"></strong><span id="column-progress"></span></header>
-        <div id="card-viewport" tabindex="0" data-i18n-label="columnReading" aria-label="Current column"><ol id="card-list"></ol></div>
+        <div class="column-stage">
+          <div id="card-viewport" tabindex="0" data-i18n-label="columnReading" aria-label="Current column"><ol id="card-list" class="card-list"></ol></div>
+          <div id="column-preview" inert aria-hidden="true" hidden></div>
+        </div>
         <div id="card-tasks" aria-live="polite"></div>
         <div id="card-editor" hidden>
           <form id="card-form"><label id="card-question" for="card-input"></label><textarea id="card-input" rows="2" maxlength="20000" required></textarea>

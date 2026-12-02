@@ -14,6 +14,7 @@ import tempfile
 from urllib.parse import quote, unquote, urlsplit
 
 import manuscript
+import reference_ocr
 from sources import published_by
 from state import default_models
 
@@ -22,7 +23,7 @@ TUTOR_MODEL, TUTOR_REASONING = default_models()["tutor"]
 BROWSER_FILES = (
     'app.js', 'style.css', 'browser-entry.mjs', 'browser-engine.mjs',
     'card-tree.mjs', 'card-tutor.mjs', 'card-view.mjs',
-    'level-tree.mjs', 'ai-connection.mjs', 'save-store.mjs',
+    'level-tree.mjs', 'ai-connection.mjs', 'save-store.mjs', 'reference-evidence.mjs',
 )
 
 
@@ -257,7 +258,7 @@ def verified_numbers(main, files, full):
         return numbers
 
 
-def source_references(files, source_bindings=None, references_dir=None, cutoff=None):
+def source_references(files, source_bindings=None, references_dir=None, cutoff=None, *, require_transcripts=False):
     """Resolve cited keys through explicit source bindings; never search by title."""
     text = '\n'.join(manuscript.uncomment(data.decode()) for name, data in files.items()
                      if Path(name).suffix in ('.tex', '.bib'))
@@ -329,11 +330,20 @@ def source_references(files, source_bindings=None, references_dir=None, cutoff=N
                     type(p) is not int or not 1 <= p <= pages for p in physical):
                 raise Rejected('Invalid cited physical page location: ' + key)
             locations.append(dict(label=label, page=physical[0], physical_pages=physical, match=re.escape(label)))
-        references.append(dict(key=key, title=record.get('title') or key, authors=authors,
+        reference = dict(key=key, title=record.get('title') or key, authors=authors,
             edition=record.get('edition') or '', version=record.get('version') or '',
             public_date=record.get('public_date'), file=file,
             sha256=digest, pages=pages, aliases=list(dict.fromkeys(aliases)), default_page=locations[0]['page'],
-            locations=locations, source_url=reference_url(record)))
+            locations=locations, source_url=reference_url(record))
+        if require_transcripts:
+            try:
+                transcript, payload = reference_ocr.read_transcript(source, pages, digest)
+            except (ValueError, OSError) as exc:
+                raise Rejected(f'Reference {key}: {exc}') from exc
+            markdown = 'references/' + key + '.md'
+            reference['transcript'] = dict(transcript, file=markdown)
+            bundled[markdown] = payload
+        references.append(reference)
         bundled[file] = data
     return references, bundled
 
@@ -489,11 +499,13 @@ def set_tree_parents(levels, components):
 
 
 def make_game(main, approval=None, source_bindings=None, references_dir=None,
-              verify_numbering=True, translation=None, model=TUTOR_MODEL, reasoning=TUTOR_REASONING):
+              verify_numbering=True, translation=None, model=TUTOR_MODEL, reasoning=TUTOR_REASONING, *,
+              require_transcripts=False):
     clean, full, checkpoint, state_bytes, record = eligibility(main, approval)
     main = Path(main).resolve()
     files = resource_closure(main, full)
-    references, reference_files = source_references(files, source_bindings, references_dir, record['cutoff'])
+    references, reference_files = source_references(files, source_bindings, references_dir, record['cutoff'],
+                                                    require_transcripts=require_transcripts)
     byid = {c['id']: c for c in full['components']}
     levels = []
     for c in full['components']:
@@ -528,8 +540,10 @@ def make_game(main, approval=None, source_bindings=None, references_dir=None,
         raise Rejected('Manuscript or review checkpoint changed during generation; retry after research is stable.')
     if resource_closure(main, full) != files:
         raise Rejected('Manuscript resources changed during generation.')
-    if source_references(files, source_bindings, references_dir, record['cutoff']) != (references, reference_files):
-        raise Rejected('Cited PDF bindings or bytes changed during generation.')
+    if source_references(files, source_bindings, references_dir, record['cutoff'],
+                         require_transcripts=require_transcripts) != (references, reference_files):
+        raise Rejected('Cited PDF or Markdown bindings or bytes changed during generation.')
+    reference_texts = {ref['key']: ref.pop('transcript') for ref in references if 'transcript' in ref}
     source_hashes = {'snapshot/' + p: sha(data) for p, data in files.items()}
     hashes = dict(source_hashes)
     chinese = None
@@ -551,7 +565,7 @@ def make_game(main, approval=None, source_bindings=None, references_dir=None,
                 localized_levels[level['id']]['result_sections'] = result_sections(translated['files'][source_file])
         chinese = dict(files=sorted(translated_files),
                        levels=localized_levels)
-    ref_hashes = {p: sha(data) for p, data in reference_files.items()}
+    ref_hashes = {p: sha(data) for p, data in reference_files.items() if p.endswith('.pdf')}
     if sum(Path(p).suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp') for p in hashes) > 20:
         raise Rejected('More than 20 figure attachments require a supported larger-context loader; no figures were silently omitted.')
     # Progress imports bind to the canonical script and its exact citations.
@@ -569,6 +583,8 @@ def make_game(main, approval=None, source_bindings=None, references_dir=None,
         manuscript=dict(main='snapshot/' + main.name, files=sorted(source_hashes)))
     if chinese is not None:
         game['chinese'] = chinese
+    if reference_texts:
+        game['reference_texts'] = reference_texts
     return game, files, reference_files
 
 
@@ -682,7 +698,8 @@ def export_pages(output, game, content, script, verify_delivery):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(payload)
         for name, payload in data.items():
-            if (name != 'game.json' and not name.startswith(('snapshot/', 'translation/zh/'))) or any(
+            if (name != 'game.json' and not name.startswith(('snapshot/', 'translation/zh/')) and
+                not re.fullmatch(r'references/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.md', name)) or any(
                 not part or part.startswith('.') or any(c in '%\\?#' or ord(c) < 32 for c in part)
                 for part in name.split('/')
             ):
@@ -712,8 +729,9 @@ def export(main, output, approval=None, source_bindings=None, references_dir=Non
         raise Rejected('Export needs the complete Chinese translation. Use --prepare-translation first.')
     _, _, _, _, record = eligibility(main, approval)
     attribution = paper_metadata(record, paper)
-    game, files, _ = make_game(main, approval, source_bindings, references_dir,
-                                            translation=translation, model=model, reasoning=reasoning)
+    game, files, reference_files = make_game(main, approval, source_bindings, references_dir,
+        translation=translation, model=model, reasoning=reasoning, require_transcripts=True)
+    reference_texts = {ref['file']: reference_files[ref['file']] for ref in game.get('reference_texts', {}).values()}
     if attribution is not None:
         game['paper'] = attribution
     chinese_files = {'translation/zh/' + name: source.encode()
@@ -740,8 +758,8 @@ def export(main, output, approval=None, source_bindings=None, references_dir=Non
     if not all((runtime / name).is_file() for name in required):
         raise Rejected('The installed game runtime is incomplete.')
     output.parent.mkdir(parents=True, exist_ok=True)
-    export_pages(output, game, {'snapshot/' + name: data for name, data in files.items()} | chinese_files,
-                 script, verify_delivery)
+    content = {'snapshot/' + name: data for name, data in files.items()} | chinese_files | reference_texts
+    export_pages(output, game, content, script, verify_delivery)
     return dict(result, distribution='pages', published=False, artifact_sha256=site_digest(site_inventory(output)))
 
 

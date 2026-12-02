@@ -35,7 +35,9 @@ async function setup(options={}){
    const response = await options.verify?.(init);
    return response || Response.json({choices:[{message:{content:'OK'}}]});
  };
- const engine=createBrowserGame(options.game||fixtureGame(),[{file:'snapshot/main.tex',text:'Synthetic source'}],{storage,fetcher,onMissingKey:options.onMissingKey});
+ const engine=createBrowserGame(options.game||fixtureGame(),[{file:'snapshot/main.tex',text:'Synthetic source'}],{
+   storage,fetcher,onMissingKey:options.onMissingKey,references:options.references
+ });
  if(options.authenticated!==false){
    if (engine.connection().providers.deepseek.state==='missing') engine.setKey('deepseek','synthetic-key-never-a-real-credential');
    await engine.verifyKey('deepseek');
@@ -235,25 +237,74 @@ test('browser loader bounds parallel downloads and rejects modified manuscript f
   files.set(name,bytes);
  }
  for(let index=0;index<9;index++)files.set('snapshot/resource-'+index+'.tex',encoder.encode('Resource '+index));
+ const referenceFile='references/SyntheticRef.md';
+ const transcript=encoder.encode('<!-- page: 1 -->\nOne.\n\n<!-- page: 2 -->\nLemma 1. Details.\n');
+ const sha=bytes=>crypto.subtle.digest('SHA-256',bytes).then(hash=>Buffer.from(hash).toString('hex'));
+ value.references=[{key:'SyntheticRef',pages:2}];
+ const entry={schema:1,method:'visual-page-images',model:'gpt-6.1-terra',reasoning_effort:'high',pages:2,pdf_sha256:'c'.repeat(64),
+   sha256:await sha(transcript),file:referenceFile};
+ value.reference_texts={SyntheticRef:entry};
+ files.set(referenceFile,transcript);
  files.set('game.json',encoder.encode(JSON.stringify(value)));
  const records={};
- for(const [name,bytes] of files)records[name]={size:bytes.length,sha256:Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('')};
- const manifest=encoder.encode(JSON.stringify({schema:1,launch_mode:'browser',game_id:value.id,files:records}));
+ for(const [name,bytes] of files)records[name]={size:bytes.length,sha256:await sha(bytes)};
+ const manifest=()=>encoder.encode(JSON.stringify({schema:1,launch_mode:'browser',game_id:value.id,files:records}));
  let active=0,peak=0,corrupt=false;
  const fetcher=async (target,options)=>{
   assert.equal(options.credentials,'same-origin','private hosting must retain same-origin authentication');
   const name=new URL(target).pathname.replace('/games/paper/','');
-  if(name==='proof2game.json')return new Response(manifest);
+  if(name==='proof2game.json')return new Response(manifest());
   active++;peak=Math.max(peak,active);
   await new Promise(resolve=>setImmediate(resolve));
   active--;
-  return new Response(corrupt&&name==='snapshot/main.tex'?encoder.encode('changed'):files.get(name));
+  return new Response(corrupt===name?encoder.encode('changed'):files.get(name));
  };
  const engine=await loadBrowserGame({fetcher,storage:new MemoryStorage()});
  assert.equal((await engine.request('/api/game')).game.id,value.id);
  assert(peak>1&&peak<=6,'downloads must overlap within a bounded batch');
- corrupt=true;
- await assert.rejects(loadBrowserGame({fetcher,storage:new MemoryStorage()}),/game file changed/i);
+ for(const name of ['snapshot/main.tex',referenceFile]){
+   corrupt=name;
+   await assert.rejects(loadBrowserGame({fetcher,storage:new MemoryStorage()}),/game file changed/i);
+ }
+ corrupt=false;
+ delete records[referenceFile];
+ await assert.rejects(loadBrowserGame({fetcher,storage:new MemoryStorage()}),/incomplete reference transcriptions/i);
+});
+
+test('branch continuation and rewrite receive the exact cited page, never unchecked OCR',async()=>{
+  const value=fixtureGame();
+  value.references=[
+    {key:'SyntheticRef',version:'v3',title:'Exact Edition',pages:2,default_page:1,locations:[{label:'Definition 1.2',physical_pages:[2]}]},
+    {key:'Elsewhere',version:'v1',title:'Another source',pages:1,default_page:1,locations:[]}
+  ];
+  const references=new Map([
+    ['SyntheticRef',[
+      {page:1,blocks:['Unrelated first page.']},
+      {page:2,blocks:['**Definition 1.2.** The test defines a square.','[unclear] corrupted equation.','**Theorem 1.3.** The result holds in law.']}
+    ]],
+    ['Elsewhere',[{page:1,blocks:['**Definition 1.2.** Not the requested edition.']}]]
+  ]);
+  const f=await setup({game:value,references});
+  const start=await f.act('start');
+  const goal=await aux(f,'branch',{column:'main',card:cardAt(start).id},
+    {message:'SyntheticRef 的定义 1.2 是什么？'});
+  const requests=()=>f.calls.map(call=>contextOf(call.options));
+  assert.equal(requests().at(-1).reference_evidence,undefined,'the branch goal only states the question');
+  const step=await aux(f,'advance',goal.destination);
+  const [excerpt]=requests().at(-1).reference_evidence;
+  assert.deepEqual([excerpt.key,excerpt.version,excerpt.page],['SyntheticRef','v3',2]);
+  assert.match(excerpt.text,/defines a square/);
+  assert.doesNotMatch(JSON.stringify(requests().at(-1).reference_evidence),/corrupted|Another source|Unrelated/);
+  await aux(f,'rewrite',step.destination,{message:'Can you explain Theorem 1.3 as well?'});
+  assert.match(requests().at(-1).reference_evidence[0].text,/holds in law/);
+  const unknown=await aux(f,'branch',{column:'main',card:cardAt(start).id},{message:'SyntheticRef Theorem 9.99?'});
+  const calls=f.calls.length;
+  const unavailable=await aux(f,'advance',unknown.destination);
+  assert.equal(f.calls.length,calls);
+  assert.match(cardAt(unavailable,unknown.destination.column).text,/cannot verify the requested item/);
+  const finish=await aux(f,'advance',unavailable.destination);
+  assert.equal(cardAt(finish,unknown.destination.column).kind,'finish');
+  assert.equal(f.calls.length,calls);
 });
 
 test('one-click saves sort by time and retain separate undoable deletion and replacement snapshots', async () => {

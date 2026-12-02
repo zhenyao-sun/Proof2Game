@@ -1314,6 +1314,7 @@ def withdrawal_delivery(task, state):
 
 def verify_game_artifact(artifact, approval_path, approval):
     from game_developer import site_digest, site_inventory, browser_assets
+    from reference_ocr import check_markdown, metadata
 
     require(artifact.is_dir(), "game must be the checked website directory")
     inventory = site_inventory(artifact)
@@ -1338,12 +1339,33 @@ def verify_game_artifact(artifact, approval_path, approval):
     require([level["id"] for level in package["levels"]] == approval["components"]
             and package["chinese"]["levels"].keys() == set(approval["components"]),
             "game must include the approved English and Chinese levels in scope")
-    require(not package["reference_files"], "game website must not embed reference files")
+    require(not package["reference_files"], "game website must not embed reference PDFs")
     require(manifest.get("paper") == package.get("paper")
             and (approval["project_type"] != "public" or bool(package.get("paper"))),
             "game website must bind the launch page's paper attribution")
     data = {name: entry for name, entry in inventory.items() if name not in assets}
-    require(manifest.get("files") == data and data.keys() == {"game.json"} | package["snapshot_files"].keys(),
+    transcripts = package.get("reference_texts", {})
+    refs = {ref["key"]: ref for ref in package.get("references", [])}
+    require(isinstance(transcripts, dict) and
+            transcripts.keys() == (refs.keys() if manifest["launch_mode"] == "browser" else set()),
+            "game must bundle the transcription of each cited PDF")
+    transcript_paths = set()
+    for key, entry in transcripts.items():
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", key) and ".." not in key,
+                f"invalid citation key: {key}")
+        name = f"references/{key}.md"
+        require(isinstance(entry, dict) and entry.get("file") == name and name in data,
+                f"missing reference transcription: {key}")
+        original = entry.get("pdf_sha256", "")
+        pages = refs[key]["pages"]
+        payload = (artifact / name).read_bytes()
+        require(isinstance(original, str) and re.fullmatch(r"[a-f0-9]{64}", original)
+                and entry == dict(metadata(payload, pages, original), file=name),
+                f"unverified reference transcription: {key}")
+        check_markdown(payload, pages)
+        transcript_paths.add(name)
+    require(manifest.get("files") == data and
+            data.keys() == {"game.json"} | package["snapshot_files"].keys() | transcript_paths,
             "game website contains missing, changed or unexpected files")
     for name, expected in package["snapshot_files"].items():
         path = Path(name)

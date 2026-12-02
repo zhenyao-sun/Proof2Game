@@ -162,7 +162,7 @@
     mainItem:'主线条目',sideItem:'支线条目',selectSide:'选择支线条目',eraseItem:'擦除',invalidBoardItem:'只能擦除当前黑板上可见的支线条目。',restart:'重新开始',cancel:'取消',sendShort:'发送',
     restartImpact:'回到本关开场？首次进入本关以后的学习记录将重置，包括其他关卡的对话、通关和解锁。独立手动存档会保留。',
     unsupportedSave:'不支持此存档格式，当前进度及源存档均已保留。',invalidSave:'存档中的学习记录无效。'});
-  Object.assign(en,{canvas:'Card Canvas',columnReading:'Current card column',mainLine:'Main line',branchLine:'Branch',
+  Object.assign(en,{mapSettings:'Settings',canvas:'Card Canvas',columnReading:'Current card column',mainLine:'Main line',branchLine:'Branch',
     cardCount:n=>n+(n===1?' card':' cards'),backOrigin:'Drag right to return',pickBranch:'Drag left to choose a branch',
     branches:'Branches',noBranches:'This column has no branches yet.',dismiss:'Close',deleteCard:'Delete this card and its descendants',
     confirmDelete:'Confirm',branch:'Start a branch',rewrite:'Explain again',advance:'I understand this step',finish:'Confirm completion',
@@ -170,7 +170,7 @@
     preparing:{start:'Preparing the opening card…',branch:'Preparing the branch goal…',rewrite:'Rewriting this card…',advance:'Preparing the next card…'},
     network:'The card could not be generated. Please retry.',balance:'Insufficient DeepSeek balance.',rateLimited:'DeepSeek is busy. Please retry.',
     tutorFormat:'The tutor could not format one short card.',saveDescription:'Load a saved card tree or download a copy of your progress.'});
-  Object.assign(zh,{canvas:'卡片画布',columnReading:'当前卡片列',mainLine:'主线',branchLine:'支线',cardCount:n=>n+' 张卡',
+  Object.assign(zh,{mapSettings:'设置',canvas:'卡片画布',columnReading:'当前卡片列',mainLine:'主线',branchLine:'支线',cardCount:n=>n+' 张卡',
     backOrigin:'右拖回发起卡',pickBranch:'左拖选支线',branches:'选择支线',noBranches:'这列还没有支线。',dismiss:'关闭',
     deleteCard:'删除本卡及其子树',confirmDelete:'确认',branch:'开支线',rewrite:'重讲',advance:'我已理解这一步',finish:'确认完成',
     branchQuestion:'想聊什么？',rewriteQuestion:'哪里没懂？',restoreInput:'编辑已提交的内容',
@@ -436,7 +436,13 @@
           if(part.type==='code')parent.append(element('pre','code-block',part.text));
           else {
             const node=element(part.display?'div':'span',part.display?'rendered-equation':'rendered-inline');
-            try {window.katex.render(part.text,node,{displayMode:part.display,throwOnError:true,trust:false,strict:'ignore',macros:{...(tokens.mathMacros || state?.game?.math_macros || {})},maxExpand:1000});}
+            try {
+              window.katex.render(part.text,node,{displayMode:part.display,throwOnError:true,trust:false,strict:'ignore',macros:{...(tokens.mathMacros || state?.game?.math_macros || {})},maxExpand:1000});
+              if(!part.display){
+                const baseline=element('span','equation-baseline');
+                baseline.setAttribute('aria-hidden','true');node.append(baseline);
+              }
+            }
             catch(error) {
               const details=element('details','formula-fallback');details.append(element('summary','',t('formulaSource')),element('pre','',part.text));details.title=String(error.message);node.append(details);
             }
@@ -597,8 +603,8 @@
   function houseIcon(type) {
     const icon=svgEl('svg',{viewBox:'0 0 100 100',class:'house-icon','aria-hidden':'true',focusable:'false'});
     // All paths are bundled artwork. No manuscript text enters this SVG markup.
-    icon.innerHTML='<ellipse cx="51" cy="79" rx="43" ry="13" fill="#4a653a" opacity=".13"/>'+
-      '<g stroke="#655c49" stroke-width="1.35" stroke-linejoin="round" stroke-linecap="round">'+houseArt[type]+'</g>';
+    icon.innerHTML='<ellipse cx="51" cy="79" rx="43" ry="13" fill="#415d4b" opacity=".12"/>'+
+      '<g stroke="#52604d" stroke-width="1.05" stroke-linejoin="round" stroke-linecap="round">'+houseArt[type]+'</g>';
     return icon;
   }
   const readableZoom=.82, focusZoom=1.16;
@@ -681,7 +687,7 @@
         button.setAttribute('aria-label',[t('level')+' '+levelNumber(level),heading,title,status].filter(Boolean).join(' · '));
         button.append(houseIcon(level.type));
         if(next?.id===level.id)button.append(element('span','next-marker',t('nextHouse')));
-        const label=element('span','node-title');label.setAttribute('data-status',status);
+        const label=element('span','node-title');label.setAttribute('data-status',finished ? status : '');
         label.append(element('span',title?'node-reference':'node-description',heading));
         if(title)label.append(element('span','node-description',title));
         button.append(label);
@@ -769,11 +775,18 @@
         if(updateFormulaEdges(frame,scroller)){
           const label=t('formulaScroll');
           frame.dataset.scrollHint=label;
+          const baseline=scroller.querySelector('.equation-baseline');
+          if(baseline){
+            // A clipped inline box uses its bottom as its baseline. Restore the math's actual baseline.
+            const depth=frame.getBoundingClientRect().bottom-baseline.getBoundingClientRect().bottom;
+            frame.style.setProperty('--inline-baseline-shift',(-depth)+'px');
+          }
           scroller.tabIndex=0;
           scroller.setAttribute('role','region');
           scroller.setAttribute('aria-label',label);
         }else if(frame.hasAttribute('data-scroll-hint')){
           delete frame.dataset.scrollHint;
+          frame.style.removeProperty('--inline-baseline-shift');
           scroller.removeAttribute('tabindex');
           scroller.removeAttribute('role');
           scroller.removeAttribute('aria-label');
@@ -1164,6 +1177,8 @@
     if(!state)return;
     const connected=state.connection?.available !== false && state.connection?.authenticated === true;
     $('connection-check').dataset.ready=String(connected);
+    const settings=$('map-settings');
+    if(settings)settings.dataset.ready=String(connected);
     const connectionLabel=state.connection?.available===false?t('aiUnavailable'):state.connection?.authenticated===false?t('aiCheckLogin'):connected?t('aiConnected'):t('aiReady');
     const providers=state.connection?.providers;
     const labelStatus=window.proof2gameConnectionStatus;
@@ -1742,6 +1757,20 @@
     nearestHouse();
   });
   function bindGameControls(){
+    const settings=$('map-settings');
+    if(settings){
+      function closeSettings(restoreFocus=false){
+        if(!settings.open)return;
+        settings.open=false;
+        if(restoreFocus)$('map-settings-toggle').focus();
+      }
+      document.addEventListener('pointerdown',event=>{if(!settings.contains(event.target))closeSettings();});
+      settings.addEventListener('keydown',event=>{
+        if(event.key==='Escape' && settings.open){event.preventDefault();closeSettings(true);}
+      });
+      for(const id of ['save-game','open-saves','connection-check'])$(id).addEventListener('click',()=>closeSettings(true));
+      $('language-map').addEventListener('change',()=>closeSettings(true));
+    }
     for(const id of ['save-game','save-game-level','save-game-dialog'])$(id).addEventListener('click',()=>saveAction('save_create'));
     for(const id of ['open-saves','open-saves-level'])$(id).addEventListener('click',openSaves);
     $('close-saves').addEventListener('click',()=>$('save-dialog').close());
@@ -1762,7 +1791,10 @@
       engine.syncCredentials?.(event.key);
       if(!event.key||event.key===engine.storageKey)request('/api/game').then(accept).catch(error=>notice('global-error',error.message));
     });
-    $('next-level').addEventListener('click',()=>{const {next}=levelStatus();if(next)centerHouse(next.id);});
+    $('next-level').addEventListener('click',()=>{
+      const {next}=levelStatus();
+      if(next){notice('global-error','');centerHouse(next.id);}
+    });
   }
   if(cardGame){
     cards=window.createProof2GameCardView({$, engine:window.proof2gameBrowser, state:()=>state, level:()=>currentLevel,
