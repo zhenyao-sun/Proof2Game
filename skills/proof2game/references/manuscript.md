@@ -90,8 +90,9 @@ Compile the actual source associated with structural edits, and check its render
 numbering and references. The verification helper compiles a private copy of the
 active assembly with local TeX, checks unresolved cross-references and compares
 the extracted PDF text to the real proof levels and adoption locations. It needs
-`pdftotext` or Python's `pypdf`. Compilation checks the rendering and references;
-mathematical and route verdicts come from the verification workflow.
+`pdftotext` or Python's `pypdf`. A TeX failure reports the component path and line
+when the engine provides them. Compilation checks the rendering and references.
+Mathematical and route verdicts come from the verification workflow.
 
 ## Runtime interfaces
 

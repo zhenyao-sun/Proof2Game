@@ -209,6 +209,21 @@ class ManuscriptTest(unittest.TestCase):
                     manuscript.parse(self.main)
 
     @unittest.skipUnless(shutil.which('pdflatex'), 'requires local TeX')
+    def test_compile_error_names_the_failing_component_and_line(self):
+        component = self.root / 'components/lower-bound-proof.tex'
+        longer = component.with_name('lower-bound-proof-with-a-long-name-for-the-tex-error-diagnostic.tex')
+        component.rename(longer)
+        self.main.write_text(self.main.read_text().replace(component.name, longer.name))
+        component = longer
+        component.write_text(component.read_text().rstrip() + '\n\\ProofTwoGameUndefined\n')
+        line = len(component.read_text().splitlines())
+        with self.assertRaisesRegex(
+            manuscript.Invalid,
+            rf'components/{component.stem}\.tex:{line}: Undefined control sequence',
+        ):
+            manuscript.verify_numbering(self.main)
+
+    @unittest.skipUnless(shutil.which('pdflatex'), 'requires local TeX')
     def test_rendered_navigation_after_filtering(self):
         try:
             import pypdf  # noqa: F401

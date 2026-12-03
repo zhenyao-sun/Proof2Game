@@ -837,23 +837,27 @@ def verify_numbering(main):
         r'(?:^LaTeX Warning: (?:Reference|Citation) .+ undefined|There were undefined references)'
         r'|(?:Package [^ ]+ Warning: Undefined citation)', re.M
     )
+    located_error = re.compile(r'^.+:\d+:\s+\S')
     with tempfile.TemporaryDirectory(prefix='proof2game-numbering-') as folder:
         # The work draft may contain archived sources and gaps. Compile the
         # exact assembly a player will receive and compare its new numbering.
         compiled = materialize_snapshot(main, Path(folder) / 'build')
         _, full = parse(compiled)
         build = compiled.parent
-        environment = dict(os.environ, openin_any='p', openout_any='p')
+        environment = dict(os.environ, openin_any='p', openout_any='p', max_print_line='1024')
         for _ in range(3):
             try:
-                run = subprocess.run([engine, '-no-shell-escape', '-interaction=nonstopmode',
+                run = subprocess.run([engine, '-file-line-error', '-no-shell-escape', '-interaction=nonstopmode',
                                       '-halt-on-error', compiled.name], cwd=build,
                                      capture_output=True, text=True, timeout=90, env=environment)
             except subprocess.TimeoutExpired as exc:
                 raise Invalid('Game script compilation timed out.') from exc
             if run.returncode:
                 output = [line for line in (run.stderr + '\n' + run.stdout).splitlines() if line.strip()]
-                errors = [line for line in output if line.startswith('!')] or output
+                errors = [
+                    line for line in output
+                    if (line.startswith('!') or located_error.match(line)) and '==> Fatal error' not in line
+                ] or output
                 detail = '\n'.join(errors[-4:]) or f'{Path(engine).name} exited with status {run.returncode}'
                 raise Invalid('Game script did not compile: ' + detail)
         if unknown_references.search(run.stdout):
