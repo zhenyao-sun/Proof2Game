@@ -149,6 +149,8 @@ if end < len(text):
     arguments = [str(end)] if bound_cli else [sys.argv[1], sys.argv[2], str(end)]
     command = shlex.join([*reader, *arguments])
     print('After reading this chunk, run the next command literally:', file=sys.stderr)
+    if bound_cli:
+        print(f'If the continuation path fails, reuse the last successful reader command and replace only its final offset with {end}.', file=sys.stderr)
     print(command, file=sys.stderr)
 print(f'packet characters [{start},{end}) of {len(text)}')
 print(text[start:end], end='')
@@ -439,6 +441,7 @@ def worker_prompt(packet, path, packet_sha256):
     lines.extend([
         "Run the next command literally to read the decoded packet fields; use the supplied detached helper, not reconstructed code. After reading each partial chunk, "
         "run the full next command printed by the helper on stderr until the packet is complete. "
+        "If a continuation reports a missing reader, reuse the last successful reader command with only the new offset. "
         f"The helpers already carry the expected packet SHA-256 ({packet_sha256}). "
         "If packet verification fails or required packet input is missing from delivery, tell the coordinator separately "
         "and withhold a verdict.",

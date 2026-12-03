@@ -630,8 +630,11 @@ See \cite{fixture}, Proposition 1.
             if not result.stderr:
                 self.assertTrue(header.endswith(f") of {sum(map(len, chunks))}"))
                 break
-            command = shlex.split(result.stderr.splitlines()[-1])
             offset += len(body)
+            self.assertIn(f"replace only its final offset with {offset}", result.stderr)
+            next_command = shlex.split(result.stderr.splitlines()[-1])
+            self.assertEqual(next_command, [*command[:-1], str(offset)])
+            command = next_command
             self.assertLess(len(chunks), 20)
         self.assertGreaterEqual(len(chunks), 3)
         self.assertIn("α" * 8200, "".join(chunks))
