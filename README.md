@@ -34,7 +34,9 @@ You can attach a LaTeX file, Markdown notes, or a PDF, or paste an arXiv link. A
 
 Proof2Game keeps your original and builds a separate English game script. Independent Codex reviewers check the argument, verify source citations, and judge the external theorems the proof relies on. For public papers, a separate reviewer checks the route against the exact edition you supplied. For unpublished work, the team explores whether the proof can be made simpler.
 
-The Summary opens with one sentence stating the paper’s main contribution. The Assessment opens with the overall judgment, including the number of major issues and their collective impact when any are present. Major Issues and Minor Issues follow. Each item locates the original passage, quotes it in italics and states exactly what is wrong there and gives just enough evidence to check the diagnosis. All verbatim excerpts appear in italics, including inline quotations and quoted formulas. The authors decide how to address it. You can request a fresh report from the same approved manuscript. The public referee Writer uses the bundled [Humanizer v4.0.0](skills/proof2game/references/humanizer/SKILL.md) when drafting, revising and checking the report.
+The Summary opens with one sentence stating the paper’s main contribution. The Assessment opens with the overall judgment, including the number of major issues and their collective impact when any are present. Major Issues and Minor Issues follow. Each item locates the original passage, quotes it in italics and states exactly what is wrong there and gives just enough evidence to check the diagnosis. All verbatim excerpts appear in italics, including inline quotations and quoted formulas. The authors decide how to address it. You can request a fresh report from the same approved manuscript.
+
+Every Writer starts by checking the latest official Humanizer release. The Writer uses it throughout papers, revisions and referee reports, choosing how to apply it to the material. If the latest release cannot be verified, Proof2Game offers verified local versions and waits for your decision. The version used stays in the private project record. [Humanizer releases](https://github.com/blader/humanizer/releases)
 
 ## What it's like to play
 
@@ -123,8 +125,8 @@ If you already have a verified release checkout, use it and let Proof2Game check
 ```sh
 proof2game_releases="$HOME/Library/Application Support/Proof2Game/releases"
 mkdir -p "$proof2game_releases"
-git clone --depth 1 --branch v0.10.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.10.0"
-python3 "$proof2game_releases/v0.10.0/skills/proof2game/scripts/release.py" verify
+git clone --depth 1 --branch v0.11.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.11.0"
+python3 "$proof2game_releases/v0.11.0/skills/proof2game/scripts/release.py" verify
 ```
 
 Load the skill at the `entrypoint` returned by the verifier. You can start guided verification, verify an existing script, request a game or Writer output, ingest a PDF reference, or request a refactor. [Skill documentation](skills/proof2game/SKILL.md)
@@ -133,4 +135,4 @@ Load the skill at the `entrypoint` returned by the verifier. You can start guide
 
 Proof2Game is released under the [MIT License](LICENSE). The bundled KaTeX code uses the [MIT License](skills/proof2game/assets/game-runtime/vendor/LICENSE-KaTeX.txt), and its fonts use the [SIL Open Font License](skills/proof2game/assets/game-runtime/vendor/fonts/OFL.txt).
 
-The public referee Writer includes the full instructions from [Humanizer v4.0.0](https://github.com/blader/humanizer/tree/b48c832f0f809c1b5658edbb838c2521b72f2413), distributed with its [MIT license](skills/proof2game/references/humanizer/LICENSE).
+The bundled offline option includes the full instructions from Humanizer v4.0.0. [Upstream source](https://github.com/blader/humanizer/tree/b48c832f0f809c1b5658edbb838c2521b72f2413) · [MIT license](skills/proof2game/references/humanizer/LICENSE)

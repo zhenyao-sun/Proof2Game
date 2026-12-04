@@ -1595,7 +1595,8 @@ def verify_writer_artifact(kind, artifact, approval_path, delivery, task):
     receipt = writer.verify_delivery(kind, artifact.parent,
                                      lambda: writer.applicable_inputs(kind, main, target, withdrawal))
     if kind == "referee":
-        require(receipt["schema"] == 3, "prepare the Markdown referee report with the current Writer")
+        require(receipt["schema"] in writer.REFEREE_MARKDOWN_SCHEMAS,
+                "prepare the Markdown referee report with the current Writer")
     require(receipt.get("artifact", receipt.get("pdf")) == artifact.name,
             "checked artifact differs from the Writer's verified file")
 

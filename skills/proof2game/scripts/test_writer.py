@@ -1,12 +1,16 @@
 """Focused Writer regressions using synthetic math, real TeX builds and Markdown rendering."""
-from contextlib import redirect_stdout
+import base64
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 from io import StringIO
 import json
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+import humanizer
 import manuscript
 import referee_markdown
 import writer
@@ -60,7 +64,16 @@ class WriterTests(unittest.TestCase):
         self.draft = self.task / "draft"
         self.draft.mkdir()
         self.bundle = self.task / "bundle"
+        self.run_dir = self.task / "run"
+        self.guide = humanizer.Guide("v9.1.0", "a" * 40, b"---\nname: humanizer\n---\nSynthetic editorial guide.\n")
+        cache_patch = patch.object(humanizer, "USER_CACHE", self.task / "host-cache")
+        cache_patch.start()
+        self.addCleanup(cache_patch.stop)
         self.checks_path = self.task / "checks.json"
+
+    def start_writer(self, read_inputs):
+        with patch.object(humanizer, "latest", return_value=self.guide):
+            return writer.start_delivery(self.run_dir, read_inputs())
 
     def write(self, path, record):
         path.write_text(json.dumps(record), encoding="utf-8")
@@ -103,7 +116,7 @@ class WriterTests(unittest.TestCase):
         if candidate["schema"] == 4:
             extra = {"paper_title": "Two additive identities", "title_render": "Above the first paragraph on p. 1.",
                      "proof_endings": "Synthetic fixture: inspected the proof locations given below.", **extra}
-        if candidate["schema"] == 3:
+        if candidate["kind"] == "referee" and candidate["schema"] in writer.REFEREE_MARKDOWN_SCHEMAS:
             bindings = ("input_digest", "artifact_sha256")
             extra = {
                 "openings": {key: paragraph.partition(". ")[0].rstrip(".") + "."
@@ -128,6 +141,74 @@ class WriterTests(unittest.TestCase):
         sections = zip(referee_markdown.SECTIONS, (summary, assessment, major, minor))
         path.write_text("# Referee report\n\n" + "\n\n".join(f"## {h}\n\n{body}" for h, body in sections))
         return path
+
+    def test_each_new_writer_start_checks_upstream_and_returns_its_own_guide(self):
+        paper = ["--kind", "paper", "--main", str(self.main)]
+        newer = humanizer.Guide("v9.2.0", "b" * 40, self.guide.data + b"Another editing example.\n")
+        with patch.object(humanizer, "latest", side_effect=[self.guide, newer]) as latest:
+            for name, guide in (("initial", self.guide), ("revision", newer)):
+                run = self.task / name
+                with redirect_stdout(StringIO()) as output:
+                    self.assertEqual(writer.main(["start", *paper, "--run", str(run)]), 0)
+                writing_guide = json.loads(output.getvalue())["writing_guide"]
+                self.assertEqual(writing_guide["version"], guide.version)
+                self.assertEqual(Path(writing_guide["path"]).read_bytes(), guide.data)
+            with redirect_stderr(StringIO()):
+                self.assertEqual(writer.main(["start", *paper, "--run", str(run)]), 1)
+            self.assertEqual(latest.call_count, 2)
+        selected = (self.task / "initial" / "selected" / "SKILL.md").read_bytes()
+        self.assertEqual(selected, self.guide.data)
+
+    def test_upstream_failure_offers_verified_versions_and_waits_for_selection(self):
+        inputs = ["--kind", "paper", "--main", str(self.main), "--run", str(self.run_dir)]
+        cached = self.guide
+        humanizer.remember(cached, self.run_dir)
+        damaged = next((self.task / ".humanizer-cache").glob("*.json"))
+        damaged.write_text(damaged.read_text().replace("Synthetic editorial", "Different"), encoding="utf-8")
+        local = ["--use-local", cached.key, "--confirmation", "Use the cached release."]
+        with patch.object(humanizer, "latest", side_effect=humanizer.Unverified("offline")) as latest:
+            with redirect_stderr(StringIO()):
+                self.assertEqual(writer.main(["start", *inputs, *local]), 1)
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(writer.main(["start", *inputs]), 2)
+            result = json.loads(output.getvalue())
+            self.assertEqual(result["status"], "user_choice_required")
+            self.assertEqual(set(result["available"]), {cached.key, f"{humanizer.BUNDLED_TAG}@{humanizer.BUNDLED_COMMIT}"})
+            self.assertEqual(result["available"][cached.key]["selection"], "cached")
+            self.assertFalse((self.run_dir / "selected").exists())
+            with redirect_stderr(StringIO()):
+                self.assertEqual(writer.main(["start", *inputs, *local[:2]]), 1)
+            with redirect_stdout(StringIO()) as output:
+                self.assertEqual(writer.main(["start", *inputs, *local]), 0)
+            self.assertEqual(latest.call_count, 1)
+        selected = json.loads(output.getvalue())["writing_guide"]
+        self.assertEqual(selected["selection"], "cached")
+        self.assertEqual(Path(selected["path"]).read_bytes(), cached.data)
+        self.assertEqual(writer.read_record(self.run_dir / "selected/start.json")["confirmation"], local[-1])
+
+    def test_lookup_resolves_a_formal_release_to_its_exact_git_blob(self):
+        guide = self.guide
+        tag = "b" * 40
+        ref = f"refs/tags/{guide.version}"
+        blob = f"blob {len(guide.data)}\0".encode("ascii") + guide.data
+        file = {"type": "file", "path": "SKILL.md", "encoding": "base64",
+                "content": base64.encodebytes(guide.data).decode("ascii"), "sha": hashlib.sha1(blob).hexdigest()}
+        release = {"tag_name": guide.version, "draft": False, "prerelease": False}
+        replies = {
+            "/releases/latest": release,
+            f"/git/ref/tags/{guide.version}": {"ref": ref, "object": {"type": "tag", "sha": tag}},
+            f"/git/tags/{tag}": {"object": {"type": "commit", "sha": guide.commit}},
+            f"/contents/SKILL.md?ref={guide.commit}": file,
+        }
+        with patch.object(humanizer, "get_json", side_effect=replies.__getitem__) as get_json:
+            self.assertEqual(humanizer.latest(), guide)
+            self.assertEqual([call.args[0] for call in get_json.call_args_list], list(replies))
+            file["sha"] = "c" * 40
+            with self.assertRaisesRegex(humanizer.Unverified, "differs from its Git blob"):
+                humanizer.latest()
+            release["prerelease"] = True
+            with self.assertRaisesRegex(humanizer.Unverified, "not a formal release"):
+                humanizer.latest()
 
     def test_paper_inspect_lists_only_sources_cited_in_the_snapshot(self):
         (self.snapshot / "proof.tex").write_text(r"Use \cite{alpha,beta}. % \cite{comment}")
@@ -196,8 +277,11 @@ class WriterTests(unittest.TestCase):
         md = self.referee_document("Version v2 gives the two additive identities.",
                                     "The use of commutativity makes the second argument easy to follow.",
                                     "No major issues.", "No minor issues.")
+        args = ["--kind", "referee", "--main", str(self.main), "--target", str(target)]
+        with patch.object(humanizer, "latest", return_value=self.guide), redirect_stdout(StringIO()):
+            self.assertEqual(writer.main(["start", *args, "--run", str(self.run_dir)]), 0)
         with redirect_stdout(StringIO()) as output:
-            result = writer.main(["prepare", "--kind", "referee", "--main", str(self.main), "--target", str(target),
+            result = writer.main(["prepare", *args, "--run", str(self.run_dir),
                                   "--markdown", str(md), "--bundle", str(self.bundle)])
         self.assertEqual(result, 0)
         candidate = json.loads(output.getvalue())
@@ -214,8 +298,30 @@ class WriterTests(unittest.TestCase):
                                    "report": "p. 1, Assessment"}
         self.write(self.checks_path, checks)
         finished = writer.finish_delivery("referee", self.bundle, self.checks_path, read_inputs)
+        self.assertEqual(finished["humanizer"], self.guide.provenance("upstream"))
         self.assertEqual(finished, writer.verify_delivery("referee", self.bundle, read_inputs))
         self.assertEqual(finished, writer.finish_delivery("referee", self.bundle, self.checks_path, read_inputs))
+        legacy_bundle = self.task / "legacy-markdown"
+        legacy_bundle.mkdir()
+        (legacy_bundle / "referee.md").write_bytes(md.read_bytes())
+        legacy = candidate | {"schema": 3, "humanizer": writer.LEGACY_HUMANIZER,
+                              "input_digest": writer.record_digest(read_inputs())}
+        self.write(legacy_bundle / "candidate.json", legacy)
+        self.write(legacy_bundle / "receipt.json", legacy | {"checks": checks | {"input_digest": legacy["input_digest"]}})
+        self.assertEqual(writer.verify_delivery("referee", legacy_bundle, read_inputs)["schema"], 3)
+        replacement_guide = humanizer.Guide("v9.2.0", "b" * 40, self.guide.data + b"Additional guidance.\n")
+        replacement_run = self.task / "replacement-run"
+        replacement_bundle = self.task / "replacement"
+        with patch.object(humanizer, "latest", return_value=replacement_guide), redirect_stdout(StringIO()):
+            self.assertEqual(writer.main(["start", *args, "--run", str(replacement_run)]), 0)
+        replacement = writer.prepare_report(md, replacement_bundle, read_inputs, replacement_run)
+        self.assertNotEqual(replacement["input_digest"], finished["input_digest"])
+        self.assertEqual(replacement["humanizer"], replacement_guide.provenance("upstream"))
+        guide = self.bundle / "humanizer.md"
+        guide.write_bytes(self.guide.data + b"A different guide.\n")
+        with self.assertRaisesRegex(humanizer.Unverified, "retained guide"):
+            writer.verify_delivery("referee", self.bundle, read_inputs)
+        guide.write_bytes(self.guide.data)
         (self.bundle / "referee.md").write_bytes(md.read_bytes() + b"\nChanged.")
         with self.assertRaisesRegex(writer.Rejected, "Markdown file has changed"):
             writer.verify_delivery("referee", self.bundle, read_inputs)
@@ -250,10 +356,13 @@ class WriterTests(unittest.TestCase):
             encoding="utf-8",
         )
         read_inputs = lambda: writer.applicable_inputs("paper", self.main)
-        candidate = writer.compile_delivery("paper", tex, self.bundle, "pdflatex", read_inputs)
+        with self.assertRaisesRegex(writer.Rejected, "before dispatching Writer"):
+            writer.compile_delivery("paper", tex, self.bundle, "pdflatex", read_inputs, self.run_dir)
+        self.start_writer(read_inputs)
+        candidate = writer.compile_delivery("paper", tex, self.bundle, "pdflatex", read_inputs, self.run_dir)
         self.assertEqual(candidate["schema"], writer.PAPER_SCHEMA)
         self.assertEqual(set(candidate["source_files"]), {"main.tex", "discussion.tex", "sources.bib"})
-        self.assertNotIn("humanizer", candidate)
+        self.assertEqual(candidate["humanizer"], self.guide.provenance("upstream"))
         import pymupdf
         with pymupdf.open(self.bundle / "paper.pdf") as paper:
             visible = "".join(page.get_text() for page in paper)
@@ -291,7 +400,8 @@ class WriterTests(unittest.TestCase):
                                    "One major issue invalidates the claim in equation (1).",
                                    "1. Page 1, equation (1).\n\n   > *Every real is positive.*\n\n"
                                    "   The real number $-1$ is negative.", "No minor issues.")
-        candidate = writer.prepare_report(md, self.bundle, read_inputs)
+        self.start_writer(read_inputs)
+        candidate = writer.prepare_report(md, self.bundle, read_inputs, self.run_dir)
         self.assertIsNone(candidate["snapshot_digest"])
         checks = self.self_check(
             candidate, scope="Only the original conclusion and counterexample are discussed.",
@@ -302,7 +412,8 @@ class WriterTests(unittest.TestCase):
             issues={"major": [{"location": "p. 1, equation (1)", "quotation": "every real is positive",
                                "problem": "The assertion fails at -1."}], "minor": []},
         )
-        for missing in ("humanizer", "diagnosis_only", "issues", "openings", "opening_judgment", "italics"):
+        checks.pop("humanizer")
+        for missing in ("diagnosis_only", "issues", "openings", "opening_judgment", "italics"):
             with self.subTest(missing=missing), self.assertRaises(writer.Rejected):
                 writer.check_evidence({k: v for k, v in checks.items() if k != missing}, read_inputs(), candidate)
         for invalid in ({"major": [], "minor": []}, {"major": [{"location": "p. 1"}], "minor": []}):
@@ -330,20 +441,22 @@ class WriterTests(unittest.TestCase):
     def test_missing_required_source_file_stops_delivery(self):
         tex = self.draft_document("paper", r"\input{missing-source}")
         read_inputs = lambda: writer.applicable_inputs("paper", self.main)
+        self.start_writer(read_inputs)
         with self.assertRaisesRegex(writer.Rejected, "Compilation failed"):
-            writer.compile_delivery("paper", tex, self.bundle, "pdflatex", read_inputs)
+            writer.compile_delivery("paper", tex, self.bundle, "pdflatex", read_inputs, self.run_dir)
         self.assertFalse(self.bundle.exists())
 
     def test_visible_referee_sections_have_text_and_follow_the_required_order(self):
         target, _ = self.public_input()
         read_inputs = lambda: writer.applicable_inputs("referee", self.main, target)
+        self.start_writer(read_inputs)
         md = self.referee_document("First.", "", "A major issue.", "No minor issues.")
         with self.assertRaisesRegex(ValueError, "Empty referee section: Assessment"):
-            writer.prepare_report(md, self.bundle, read_inputs)
+            writer.prepare_report(md, self.bundle, read_inputs, self.run_dir)
         md = self.referee_document("First.", "Second.", "Third.", "Fourth.")
         md.write_text(md.read_text().replace("## Summary", "## First"))
         with self.assertRaisesRegex(ValueError, "in order"):
-            writer.prepare_report(md, self.bundle, read_inputs)
+            writer.prepare_report(md, self.bundle, read_inputs, self.run_dir)
 
     def test_quote_styling_in_lists_and_elsewhere_in_the_report(self):
         for quote in ('"a naked quotation"', '“*partly* italic”', '> $x = 0$', '> *The equality* $x=0$.'):
@@ -377,7 +490,7 @@ class WriterTests(unittest.TestCase):
                      "source_digest": writer.record_digest(manifest), "entrypoint": "main.tex",
                      "pdf": pdf.name, "pdf_sha256": writer.digest(pdf.read_bytes())}
         if schema in (2, 4):
-            candidate["humanizer"] = writer.HUMANIZER
+            candidate["humanizer"] = writer.LEGACY_HUMANIZER
         return bundle, candidate
 
     def test_sealed_titleless_papers_remain_verifiable(self):
@@ -395,6 +508,10 @@ class WriterTests(unittest.TestCase):
                     writer.finish_delivery("paper", bundle, self.checks_path, lambda: inputs)
                 self.write(bundle / "receipt.json", candidate | {"checks": checks})
                 self.assertEqual(writer.verify_delivery("paper", bundle, lambda: inputs)["checks"], checks)
+        bundle, compiled = self.legacy_pdf_candidate("paper", 5, inputs)
+        self.write(bundle / "candidate.json", compiled)
+        self.write(bundle / "receipt.json", compiled)
+        self.assertEqual(writer.verify_delivery("paper", bundle, lambda: inputs), compiled)
 
     def test_legacy_checked_referee_pdfs_verify(self):
         target, _ = self.public_input()

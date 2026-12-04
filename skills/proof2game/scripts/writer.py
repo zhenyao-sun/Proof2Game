@@ -13,14 +13,24 @@ import subprocess
 import sys
 import tempfile
 
+import humanizer
 
-HUMANIZER = "blader/humanizer@v4.0.0"
-HUMANIZER_SHA256 = "804a119e924ac30295b298213e0b71b3e38b2667b8ef4fb7b69e9246369b9045"
-PAPER_SCHEMA = 5
+
+LEGACY_HUMANIZER = "blader/humanizer@v4.0.0"
+PAPER_SCHEMA = 6
+REFEREE_SCHEMA = 7
+PAPER_COMPILED_SCHEMAS = (5, PAPER_SCHEMA)
+REFEREE_MARKDOWN_SCHEMAS = (3, REFEREE_SCHEMA)
 
 
 class Rejected(ValueError):
     """Raised when Writer cannot use an input or deliver an artifact."""
+
+
+class HumanizerUnavailable(Rejected):
+    def __init__(self, error, options):
+        super().__init__(str(error))
+        self.result = {"status": "user_choice_required", "reason": str(error), "available": options}
 
 
 def require(condition, message):
@@ -55,10 +65,62 @@ def require_text(record, keys, purpose):
                 f"Missing {purpose} field {key}.")
 
 
-def writing_guide():
-    path = Path(__file__).resolve().parents[1] / "references/humanizer/SKILL.md"
-    require(digest(path.read_bytes()) == HUMANIZER_SHA256, "Bundled Humanizer differs from the pinned release.")
-    return {"id": HUMANIZER, "path": str(path), "sha256": HUMANIZER_SHA256}
+def start_delivery(run, inputs, use_local=None, confirmation=None):
+    run = Path(run).resolve()
+    selected = run / "selected"
+    require(not selected.exists(), "Choose a fresh run directory for a new Writer job.")
+    run.mkdir(exist_ok=True)
+    input_digest = record_digest(inputs)
+    pending = run / "pending.json"
+    if use_local is None:
+        require(confirmation is None, "--confirmation is for a local Humanizer choice.")
+        try:
+            guide = humanizer.latest()
+        except humanizer.Unverified as error:
+            options = {key: guide.provenance(source) for key, (guide, source) in humanizer.available(run).items()}
+            with tempfile.TemporaryDirectory(dir=run) as temporary:
+                record = Path(temporary) / "pending.json"
+                write_record(record, {"input_digest": input_digest, "available": options})
+                record.replace(pending)
+            raise HumanizerUnavailable(error, options) from error
+        humanizer.remember(guide, run)
+        source = "upstream"
+    else:
+        require(confirmation and confirmation.strip(), "Record the user's confirmation of the local version.")
+        require(pending.is_file(), "Check the upstream release before selecting a local Humanizer.")
+        failure = read_record(pending)
+        require(failure["input_digest"] == input_digest and use_local in failure["available"],
+                "Choose a local version offered for these Writer inputs.")
+        option = humanizer.available(run).get(use_local)
+        require(option is not None, "The selected local version can no longer be verified. Check again.")
+        guide, source = option
+        require(guide.provenance(source) == failure["available"][use_local],
+                "The selected local guide has changed. Check again.")
+    provenance = guide.provenance(source)
+    with tempfile.TemporaryDirectory(dir=run) as temporary:
+        staged = Path(temporary) / "selected"
+        staged.mkdir()
+        (staged / "SKILL.md").write_bytes(guide.data)
+        record = {"input_digest": input_digest, "humanizer": provenance}
+        if confirmation:
+            record["confirmation"] = confirmation
+        write_record(staged / "start.json", record)
+        staged.rename(selected)
+    return provenance | {"path": str(selected / "SKILL.md")}
+
+
+def started_guide(run, inputs):
+    selected = Path(run).resolve() / "selected"
+    require(selected.is_dir(), "Run writer.py start before dispatching Writer.")
+    record = read_record(selected / "start.json")
+    require(record["input_digest"] == record_digest(inputs), "The Writer start used different approved inputs.")
+    provenance = record["humanizer"]
+    guide = humanizer.checked_guide(provenance, (selected / "SKILL.md").read_bytes())
+    return provenance, guide.data
+
+
+def delivery_input_digest(inputs, guide):
+    return record_digest(inputs | {"humanizer": guide})
 
 
 def approved_snapshot(main):
@@ -225,7 +287,7 @@ def pdf_bytes(path):
     return data
 
 
-def compile_delivery(kind, tex, bundle, engine, read_inputs):
+def compile_delivery(kind, tex, bundle, engine, read_inputs, run):
     require(kind == "paper", "For a referee report use prepare with --markdown.")
     inputs = read_inputs()
     tex = Path(tex).resolve(strict=True)
@@ -236,7 +298,10 @@ def compile_delivery(kind, tex, bundle, engine, read_inputs):
             "Use a portable TeX entrypoint filename.")
     require(not bundle.exists() and not bundle.is_relative_to(tex.parent) and bundle.parent.is_dir(),
             "Choose a new delivery bundle beside, or outside, the draft source directory.")
+    require(not Path(run).resolve().is_relative_to(tex.parent),
+            "Keep the private Writer run directory outside the delivered TeX sources.")
 
+    guide, guide_bytes = started_guide(run, inputs)
     files = source_files(tex.parent)
     staging = Path(tempfile.mkdtemp(prefix=f".{kind}-build-", dir=bundle.parent))
     source = staging / "source"
@@ -248,14 +313,17 @@ def compile_delivery(kind, tex, bundle, engine, read_inputs):
     compiled = run_latex(source, tex.name, build, engine)
     check_local_resources(source, build, tex.name)
     require(source_files(source) == files, "Compilation modified the delivered source tree.")
-    require(read_inputs() == inputs, "Approved Writer inputs changed during compilation.")
+    require(read_inputs() == inputs and started_guide(run, inputs) == (guide, guide_bytes),
+            "Approved Writer inputs or the writing guide changed during compilation.")
     name = f"{kind}.pdf"
     pdf = pdf_bytes(compiled)
     (staging / name).write_bytes(pdf)
+    (staging / "humanizer.md").write_bytes(guide_bytes)
     manifest = {file: digest(data) for file, data in files.items()}
     candidate = {
         "schema": PAPER_SCHEMA, "kind": kind, "snapshot_digest": inputs["snapshot_digest"],
-        "input_digest": record_digest(inputs), "source_digest": record_digest(manifest),
+        "input_digest": delivery_input_digest(inputs, guide), "humanizer": guide,
+        "source_digest": record_digest(manifest),
         "source_files": manifest, "entrypoint": tex.name, "pdf": name,
         "pdf_sha256": digest(pdf), "engine": engine,
     }
@@ -264,30 +332,32 @@ def compile_delivery(kind, tex, bundle, engine, read_inputs):
     return candidate
 
 
-def prepare_report(markdown, bundle, read_inputs):
+def prepare_report(markdown, bundle, read_inputs, run):
     import referee_markdown
 
     inputs = read_inputs()
     require(inputs["kind"] == "referee", "Markdown preparation is for a referee report.")
-    guide = writing_guide()
     markdown = Path(markdown).resolve(strict=True)
     bundle = Path(bundle).resolve()
     require(markdown.suffix.lower() == ".md" and markdown.is_file(), "Supply the complete UTF-8 Markdown report.")
     require(not bundle.exists() and bundle.parent.is_dir(), "Choose a new versioned Writer bundle.")
+    guide, guide_bytes = started_guide(run, inputs)
     data = markdown.read_bytes()
     outline = referee_markdown.inspect(data)
     candidate = {
-        "schema": 3, "kind": "referee", "snapshot_digest": inputs["snapshot_digest"],
-        "humanizer": guide["id"], "input_digest": record_digest(inputs),
+        "schema": REFEREE_SCHEMA, "kind": "referee", "snapshot_digest": inputs["snapshot_digest"],
+        "humanizer": guide, "input_digest": delivery_input_digest(inputs, guide),
         "artifact": "referee.md", "artifact_sha256": digest(data), **outline,
     }
     with tempfile.TemporaryDirectory(prefix=".referee-stage-", dir=bundle.parent) as tmp:
         staging = Path(tmp) / "bundle"
         staging.mkdir()
         (staging / candidate["artifact"]).write_bytes(data)
+        (staging / "humanizer.md").write_bytes(guide_bytes)
         write_record(staging / "candidate.json", candidate)
-        require(read_inputs() == inputs and markdown.read_bytes() == data,
-                "The approved inputs or the Markdown report changed during preparation.")
+        require(read_inputs() == inputs and markdown.read_bytes() == data
+                and started_guide(run, inputs) == (guide, guide_bytes),
+                "The approved inputs, report, or writing guide changed during preparation.")
         staging.rename(bundle)
     return candidate
 
@@ -295,14 +365,20 @@ def prepare_report(markdown, bundle, read_inputs):
 def current_candidate(kind, bundle, inputs):
     candidate = read_record(bundle / "candidate.json")
     schema = candidate.get("schema")
-    require((schema in (1, 2, 4, PAPER_SCHEMA) if kind == "paper" else schema in (1, 2, 3))
+    supported = (1, 2, 4, *PAPER_COMPILED_SCHEMAS) if kind == "paper" else (1, 2, *REFEREE_MARKDOWN_SCHEMAS)
+    require(schema in supported
             and candidate.get("kind") == kind
-            and candidate.get("snapshot_digest") == inputs["snapshot_digest"]
-            and candidate.get("input_digest") == record_digest(inputs),
+            and candidate.get("snapshot_digest") == inputs["snapshot_digest"],
             "Candidate belongs to a different delivery or input version.")
+    expected_input = record_digest(inputs)
+    if schema in (PAPER_SCHEMA, REFEREE_SCHEMA):
+        provenance = candidate["humanizer"]
+        humanizer.checked_guide(provenance, (bundle / "humanizer.md").read_bytes())
+        expected_input = delivery_input_digest(inputs, provenance)
+    require(candidate.get("input_digest") == expected_input, "The bound Writer inputs have changed.")
     if schema in (2, 3, 4):
-        require(candidate.get("humanizer") == HUMANIZER, "Candidate writing guide differs from the selected version.")
-    if schema == 3:
+        require(candidate.get("humanizer") == LEGACY_HUMANIZER, "Candidate writing guide differs from the selected version.")
+    if kind == "referee" and schema in REFEREE_MARKDOWN_SCHEMAS:
         import referee_markdown
 
         require(kind == "referee" and candidate.get("artifact") == "referee.md", "Unexpected Markdown artifact.")
@@ -324,10 +400,11 @@ def current_candidate(kind, bundle, inputs):
 
 def check_evidence(checks, inputs, candidate):
     require_text(checks, ("worker_session", "model", "effort", "render", "references"), "Writer self-check")
-    bindings = ("input_digest", "artifact_sha256") if candidate["schema"] == 3 else ("input_digest", "source_digest", "pdf_sha256")
+    markdown = candidate["kind"] == "referee" and candidate["schema"] in REFEREE_MARKDOWN_SCHEMAS
+    bindings = ("input_digest", "artifact_sha256") if markdown else ("input_digest", "source_digest", "pdf_sha256")
     for key in bindings:
         require(checks.get(key) == candidate[key], f"Writer self-check does not match {key}.")
-    if candidate["schema"] >= 2:
+    if candidate["schema"] in (2, 3, 4):
         require_text(checks, ("humanizer",), "Humanizer editing and fidelity check")
     if candidate["kind"] == "paper":
         require_text(checks, ("fidelity",), "Writer self-check")
@@ -351,7 +428,7 @@ def check_evidence(checks, inputs, candidate):
                     require_text(item, ("location", "quotation", "problem"), f"{severity} issue {index}")
             require(not inputs["report_findings"] or any(issues.values()),
                     "The issue lists must cover the confirmed original findings.")
-            if candidate["schema"] == 3:
+            if markdown:
                 import referee_markdown
 
                 require(candidate["issue_counts"] == {key: len(items) for key, items in issues.items()},
@@ -390,11 +467,11 @@ def check_evidence(checks, inputs, candidate):
 def finish_delivery(kind, bundle, checks, read_inputs):
     inputs = read_inputs()
     candidate = current_candidate(kind, bundle, inputs)
-    current_schema = 3 if kind == "referee" else PAPER_SCHEMA
-    require(candidate["schema"] == current_schema or (bundle / "receipt.json").is_file(),
+    current_schemas = REFEREE_MARKDOWN_SCHEMAS if kind == "referee" else PAPER_COMPILED_SCHEMAS
+    require(candidate["schema"] in current_schemas or (bundle / "receipt.json").is_file(),
             "Prepare the unfinished legacy draft in a fresh bundle under the current Writer instructions.")
     receipt = candidate
-    if candidate["schema"] == PAPER_SCHEMA:
+    if candidate["schema"] in PAPER_COMPILED_SCHEMAS:
         require(checks is None, "Unpublished paper delivery uses the compiled bundle without Writer self-checks.")
     else:
         require(checks is not None, "This delivery requires --checks.")
@@ -422,7 +499,7 @@ def verify_delivery(kind, bundle, read_inputs):
     receipt = read_record(bundle / "receipt.json")
     require(all(receipt.get(key) == value for key, value in candidate.items()),
             "Final receipt does not match the current checked candidate.")
-    if candidate["schema"] == PAPER_SCHEMA:
+    if candidate["schema"] in PAPER_COMPILED_SCHEMAS:
         require(receipt == candidate, "Paper receipt must match the compiled bundle.")
     else:
         check_evidence(receipt.get("checks"), inputs, candidate)
@@ -431,7 +508,7 @@ def verify_delivery(kind, bundle, read_inputs):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("inspect", "compile", "prepare", "finish", "verify"))
+    parser.add_argument("action", choices=("inspect", "start", "compile", "prepare", "finish", "verify"))
     parser.add_argument("--kind", required=True, choices=("paper", "referee"))
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--main", type=Path, help="Filtered main.tex beside its approval.json")
@@ -441,6 +518,9 @@ def main(argv=None):
     source.add_argument("--tex", type=Path, help="Draft paper TeX entrypoint in a dedicated source directory")
     source.add_argument("--markdown", type=Path, help="Standalone Markdown referee report")
     parser.add_argument("--bundle", type=Path, help="Writer's versioned build directory")
+    parser.add_argument("--run", type=Path, help="Private Writer start directory for this writing job")
+    parser.add_argument("--use-local", help="Humanizer choice offered after a failed upstream check")
+    parser.add_argument("--confirmation", help="User's decision to start Writer with the chosen local guide")
     parser.add_argument("--engine", choices=("pdflatex", "lualatex", "xelatex"), default="pdflatex")
     parser.add_argument("--checks", type=Path, help="Referee self-check or historical delivery evidence JSON")
     args = parser.parse_args(argv)
@@ -449,10 +529,14 @@ def main(argv=None):
         return applicable_inputs(args.kind, args.main, args.target, args.withdrawal)
 
     try:
-        if args.action == "inspect":
-            result = read_inputs()
+        require(args.action == "start" or (args.use_local is None and args.confirmation is None),
+                "Local guide selection is only available when starting Writer.")
+        if args.action in ("start", "compile", "prepare"):
+            require(args.run is not None, f"{args.action} requires --run.")
+        if args.action in ("inspect", "start"):
+            inputs = read_inputs()
+            result = inputs.copy()
             if args.kind == "referee":
-                result["writing_guide"] = writing_guide()
                 result["template"] = str(Path(__file__).resolve().parents[1] / "assets/writer-referee.md")
             else:
                 import manuscript
@@ -462,19 +546,24 @@ def main(argv=None):
                 result["cited_keys"] = sorted(manuscript.retained_citation_keys(
                     prefix, body, full["components"], resources
                 ))
+            if args.action == "start":
+                result["writing_guide"] = start_delivery(args.run, inputs, args.use_local, args.confirmation)
         else:
             require(args.bundle is not None, f"{args.action} requires --bundle.")
             if args.action == "prepare":
                 require(args.kind == "referee" and args.markdown, "prepare requires --kind referee and --markdown.")
-                result = prepare_report(args.markdown, args.bundle, read_inputs)
+                result = prepare_report(args.markdown, args.bundle, read_inputs, args.run)
             elif args.action == "compile":
                 require(args.tex is not None, "compile requires --tex.")
-                result = compile_delivery(args.kind, args.tex, args.bundle, args.engine, read_inputs)
+                result = compile_delivery(args.kind, args.tex, args.bundle, args.engine, read_inputs, args.run)
             elif args.action == "finish":
                 result = finish_delivery(args.kind, args.bundle, args.checks, read_inputs)
             else:
                 result = verify_delivery(args.kind, args.bundle, read_inputs)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
+    except HumanizerUnavailable as error:
+        print(json.dumps(error.result, ensure_ascii=False, sort_keys=True, indent=2))
+        return 2
     except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
         print(f"Writer: {error}", file=sys.stderr)
         return 1

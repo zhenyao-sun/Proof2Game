@@ -194,7 +194,7 @@ For a verified script use `state.verification.approval_path` and its adjacent se
 Submit `deliverable` for each product (`game`, `paper`, or `referee`) with the exact
 `snapshot_digest` (including null for withdrawal), its `kind`, `status`, and `evidence`.
 Statuses are `pending`, `blocked`, `checked`, and `delivered`. Checked takes the
-task-relative `artifact` and its actual `sha256`; Writer receipts are revalidated.
+task-relative `artifact` and its actual `sha256`. Current Writer receipts are revalidated against the retained Humanizer guide. Its version and source stay in the private project record.
 Record actual user delivery after check. Track each requested product to delivery. Independent output problems affect only that product.
 
 For a user-requested replacement referee report on the same approval, finish and verify the new Writer bundle, then hand over its editable Markdown file. Record a `deliverable` for `kind: referee` with `status: replacement-delivered`, the usual snapshot, artifact, sha256 and verification evidence, the previous report's `previous_sha256`, and a `message_receipt` for the new handoff. This replaces the referee entry in one transaction and records its predecessor in history. Use a fresh bundle. The same operation works after the guided task has finished.

@@ -1,8 +1,29 @@
 # Writer
 
+## Start every Writer
+
+Start Writer only for an explicitly requested output, after closing the applicable verification Goal. For each new paper, revision, public referee report, replacement report or hard-error report, choose a fresh private `run` directory with an existing parent in the project. Keep it outside the draft source tree. Use the applicable inputs below.
+
+```bash
+# Unpublished paper or revision
+inputs=(--kind paper --main "$snapshot/main.tex")
+
+# Public report or replacement with approved active targets
+inputs=(--kind referee --main "$snapshot/main.tex" --target "$task/target.json")
+
+# Or a public report after final withdrawal
+inputs=(--kind referee --withdrawal "$withdrawal_record" --target "$task/target.json")
+
+python3 "$skill/scripts/writer.py" start "${inputs[@]}" --run "$run"
+```
+
+`start` checks the latest formal [Humanizer release](https://github.com/blader/humanizer/releases) and retains its commit and exact guide in the run directory. If it returns `user_choice_required`, give the user the verified local versions under `available` and the option to wait. A retry uses the same run directory. After the user chooses a version, repeat `start` with `--use-local "$choice" --confirmation "$user_decision"`, using the key of the offered version. Dispatch only after a successful `start`. A resumed Writer in the same writing job uses its recorded guide. Every new Writer job checks upstream again.
+
+Give Writer the complete inputs, feedback and user requirements applicable to its task, and the full guide at `writing_guide.path`. Read the guide before drafting and use it in embedded mode throughout the job. Writer decides how to organize the work, which guidance applies and which passages to edit. Preserve the mathematics, the force of each claim, the exact text of any verbatim excerpts, and the requirements of the delivery route. Keep the version and source in the private Writer start record and delivery receipt. Deliver the requested document and its designated companion files.
+
 ## Complete paper
 
-Start Writer only for an explicitly requested output, after closing the applicable verification Goal. For a user's unpublished project, start a fresh, independent session with `gpt-6.2-astra / ultra` after the game script is fully verified. Use the same model and effort for the first paper and each revision. Check the actual session and configuration.
+For a user's unpublished project, start a fresh, independent session with `gpt-6.2-astra / ultra` after the game script is fully verified. Use the same model and effort for the first paper and each revision. Check the actual session and configuration.
 
 Give the session the task, a fresh output workspace, the complete verified game-script materials, and all available feedback, including the author's preferences as expressed. Tell the Writer that the script has passed verification. Use the [retained paper input](state.md#delivery) for the script binding in the ledger and the build commands. For the first paper, leave the original project manuscript out of the materials. For a revision, include the exact user-designated draft and identify it as the manuscript to revise. Keep the game script and verification state read-only.
 
@@ -11,8 +32,7 @@ Ask the Writer to produce the complete paper with compilable LaTeX and its local
 After the Writer finishes, the coordinator checks only that the source and resources are complete and compile. The verified snapshot identifies the script materials the Writer received. The paper can use results or arguments outside that snapshot. Run the following commands with actual absolute paths. The bundle must be a fresh version directory separate from the draft.
 
 ```bash
-inputs=(--kind paper --main "$snapshot/main.tex")
-python3 "$skill/scripts/writer.py" compile "${inputs[@]}" --tex "$draft_entrypoint" --bundle "$bundle"
+python3 "$skill/scripts/writer.py" compile "${inputs[@]}" --run "$run" --tex "$draft_entrypoint" --bundle "$bundle"
 python3 "$skill/scripts/writer.py" finish "${inputs[@]}" --bundle "$bundle"
 python3 "$skill/scripts/writer.py" verify "${inputs[@]}" --bundle "$bundle"
 ```
@@ -35,8 +55,6 @@ For a baseline in another format, use a checked TeX rendition with `--baseline-v
 ## Referee report
 
 Use the configured public referee Writer model and effort (defaults `gpt-6.2-sol / ultra`). For a requested hard-error report after final withdrawal, use the preserved original and verified findings after the withdrawal has been recorded and any Goal has ended. For active targets, use the same filtered approved script used by the game. Deliver the checked editable Markdown even when there are no confirmed flaws.
-
-Read the full bundled [Humanizer v4.0.0 instructions](humanizer/SKILL.md) before drafting. Use its embedded mode throughout drafting, editing and self-check. Apply every instruction that fits the public report. Resolve conflicts in favor of the Proof2Game user requirements and preserve the required headings, exact quotations, notation, hypotheses, citations, and degree of certainty. Compare the revised passages with their sources.
 
 Identify the exact original version and publication date. Write a standard
 English referee report addressed to the authors and applicable without a
@@ -61,27 +79,20 @@ The approved snapshot binds the preserved original by `original_sha256` and reco
 
 ## Prepare and check the referee report
 
-Use these commands for a requested report or its replacement. Substitute actual absolute paths.
+Use the same approved inputs and private run directory from `start`. Substitute actual absolute paths.
 
 ```bash
-# Verified public project with active targets
-inputs=(--kind referee --main "$snapshot/main.tex" --target "$task/target.json")
-
-# Or final public withdrawal
-inputs=(--kind referee --withdrawal "$withdrawal_record" --target "$task/target.json")
-
-python3 "$skill/scripts/writer.py" inspect "${inputs[@]}"
-python3 "$skill/scripts/writer.py" prepare "${inputs[@]}" --markdown "$draft/referee.md" --bundle "$bundle"
+python3 "$skill/scripts/writer.py" prepare "${inputs[@]}" --run "$run" --markdown "$draft/referee.md" --bundle "$bundle"
 ```
 
-Preview the referee Markdown locally with math support. Check the text, mathematics and all locators in context. Record the actual observations in a JSON self-check. Include the candidate's `input_digest` and `artifact_sha256`, along with `worker_session`, `model`, `effort`, `render` and `references`. In `humanizer`, describe a concrete editing decision and how you checked mathematical fidelity or handled a conflict with the writing guide. Keep this note in the private receipt.
+Preview the referee Markdown locally with math support. Check the text, mathematics and all locators in context. Record the actual observations in a JSON self-check. Include the candidate's `input_digest` and `artifact_sha256`, along with `worker_session`, `model`, `effort`, `render` and `references`.
 
 - Add `scope` and `findings`, an object keyed by every approved finding ID with `original_location` and `evidence` pointing to the quoted passage and its local diagnosis in the report. Use an empty object when there are no findings. Include a `withdrawal` location for final withdrawal. Any verified repair in the approval is private. With `referee_comparison: true`, add `comparison`, keyed by each active target with `original`, `script` and `report` locators. A shared Summary or Assessment passage can cover several targets.
 - Check the two issue lists against the rendered Markdown. Record `issues` as an object with `major` and `minor` arrays in report order. For each numbered issue record its `location`, `quotation` and `problem`: identify the passage checked in the original, the words or formula reproduced, and the error or proof gap supported by the evidence there. An empty list corresponds to an explicit statement in its section. In `diagnosis_only`, record how you checked that each item ends at the local diagnosis and its direct evidence. Also check that any proposed repair stays private.
 
 Record the actual first sentences under `openings.summary` and `openings.assessment`, and the integer number of major items under `openings.major_count`. Read each opening sentence on its own. In `opening_judgment`, record how the first conveys the paper’s contribution and how the second conveys the judgment, count and combined impact. In `italics`, record where and how you checked the styling of the original passages and quoted formulas. Preview the editable file after the final change.
 
-Correct writing or transcription errors and prepare a fresh candidate if needed.
+Correct writing or transcription errors and prepare a fresh candidate if needed. Use a fresh bundle with the same run directory for corrections in the same writing job.
 
 ```bash
 python3 "$skill/scripts/writer.py" finish "${inputs[@]}" --bundle "$bundle" --checks "$checks"

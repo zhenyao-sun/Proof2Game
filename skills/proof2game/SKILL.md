@@ -16,7 +16,7 @@ Use the actual loaded checkout. Follow [startup.md](references/startup.md) to ch
 | Guided verification | Follow [intake](references/intake.md) to identify the project and exact manuscript version. Present the numbered target theorems with short statements and wait for confirmation. Set up tracking, then build the separate English game script and run [verification](references/verification.md). |
 | Verify an existing script | Present the same target list for a new run. On continuation match the existing manuscript version, confirmed scope and checkpoint. Run [verification](references/verification.md) on the confirmed targets and their dependencies. |
 | Export a game | Use [game delivery](references/game.md) on the sealed verified snapshot, including selected citation pages and browser acceptance. Confirm hosting and audience before publishing a game. |
-| Write, review or revise a manuscript | Follow [Writer](references/writer.md) for the requested paper, public referee report, replacement report or unpublished revision. Use the designated input and checked output for that route. |
+| Write, review or revise a manuscript | Follow [Writer](references/writer.md) for the requested paper, public referee report, replacement report or unpublished revision. Run the shared Humanizer start before dispatching any Writer. Use the designated input and checked output for that route. |
 | Manual refactor | Follow [verification](references/verification.md#refactor-discussion-and-recovery) and implement the agreed action at its recorded boundary. |
 | Reference ingestion (`paper_ingest`) | Follow [intake](references/intake.md#acquire-and-select-a-reference) to verify and save the exact source PDF. Report its version and local path. |
 
