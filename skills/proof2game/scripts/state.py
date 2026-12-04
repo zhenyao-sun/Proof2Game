@@ -117,23 +117,74 @@ def optional_goal(request):
     return goal
 
 
-def init(task, target, live, request):
+def goal_tracking(request, *, required):
+    goal = optional_goal(request)
+    fallback = request.get("goal_fallback")
+    if fallback is not None:
+        require(goal is None and isinstance(fallback, dict)
+                and fallback.get("reason") in ("unavailable", "declined"),
+                "ledger-only validation needs an unavailable Goal capability or explicit user refusal")
+        evidence(fallback.get("evidence"), field="Goal fallback evidence")
+    require(not required or goal is not None or fallback is not None,
+            "record the native Goal or why it cannot be created before starting verification")
+    return goal, fallback
+
+
+def confirmed_scope(request):
+    scope = request.get("scope")
+    require(isinstance(scope, dict), "confirm the target theorem list with the user first")
+    confirmation = evidence(scope.get("confirmation"), field="target theorem confirmation")
+    targets = scope.get("targets")
+    require(isinstance(targets, list) and targets, "confirm at least one target theorem")
+    confirmed = []
+    for item in targets:
+        require(isinstance(item, dict), "each target needs an ID, a number or locator, and a short statement")
+        confirmed.append({key: evidence(item.get(key), field=f"target {key}")
+                          for key in ("id", "number", "statement")})
+    require(len({item["id"] for item in confirmed}) == len(confirmed), "duplicate confirmed target theorem")
+    return {"targets": confirmed, "confirmation": confirmation}
+
+
+def selected_targets(state):
+    scope = state.get("scope")
+    return [item["id"] for item in scope["targets"]] if scope else None
+
+
+def parse_script(main, state):
+    return manuscript.parse(main, target_ids=selected_targets(state))
+
+
+def delivery_requests(target, request):
+    products = request.get("deliveries", {})
+    kinds = {"game", "referee", "withdrawal-referee"} if target["project_type"] == "public" else {"game", "paper"}
+    require(isinstance(products, dict) and products.keys() <= kinds,
+            "request delivery of a game, a private paper, or a public referee report as applicable")
+    return {kind: evidence(value, field=f"{kind} user request") for kind, value in products.items()}
+
+
+def entry_fields(target, request, models, *, preparing=False):
     entry = request["entry"]
     require(entry in ("guided", "verify", "refactor"), "unknown entry")
-    tool_release = evidence(request.get("tool_release"))
-    goal = optional_goal(request)
     coordinator = request.get("coordinator")
-    models = default_models()
     for role, value in request.get("models", {}).items():
         require(role in models and isinstance(value, list) and len(value) == 2, f"bad role configuration: {role}")
         require(role != "paper_writer" or value == models[role], "the unpublished paper Writer model and effort are fixed")
         models[role] = [evidence(value[0]), evidence(value[1])]
+    goal, fallback = goal_tracking(request, required=entry != "refactor" and not preparing)
+    fields = {"entry": entry, "goal": goal, "goal_fallback": fallback, "goal_complete": None,
+              "coordinator": coordinator, "tool_release": evidence(request.get("tool_release")), "models": models}
     if entry != "refactor":
         check_identity(coordinator, models["coordinator"])
+        fields.update(scope=confirmed_scope(request), delivery_requests=delivery_requests(target, request),
+                      verification=None)
+    return fields
+
+
+def init(task, target, request, *, preparing=False):
+    fields = entry_fields(target, request, default_models(), preparing=preparing)
     state = {
-        "schema": 1, "revision": 0, "phase": "dispatch", "entry": entry, "goal": goal,
-        "coordinator": coordinator, "tool_release": tool_release, "target": target, "models": models,
-        "snapshot": live, "universe": list(live["main_results"]), "safe": [],
+        "schema": 1, "revision": 0, "phase": "setup", "target": target, **fields,
+        "snapshot": None, "universe": [], "safe": [],
         "round": None, "loop_active": False, "actions": {}, "used_sessions": {},
         "counters": {"rounds": 0, "loops": 0, "explorations": 0}, "history": [],
         "round_serial": 0, "optional_unavailable": {}, "findings": [], "source_results": {},
@@ -143,11 +194,25 @@ def init(task, target, live, request):
         "withdrawal": None,
         "statement_expression_policy": STATEMENT_EXPRESSION_POLICY,
     }
-    if entry == "refactor":
+    if fields.get("scope"):
+        record(state, "scope-confirmed", scope=fields["scope"])
+    if preparing:
+        require(state["entry"] in ("guided", "verify"), "setup is for manuscript or script verification")
+    else:
+        attach_script(task, state, request)
+    return state
+
+
+def attach_script(task, state, request):
+    if state["entry"] != "refactor":
+        require(state["goal"] is not None or state["goal_fallback"] is not None,
+                "record the native Goal or its fallback before starting verification")
+    live, _ = parse_script(task / "main.tex", state)
+    state.update(phase="dispatch", snapshot=live, universe=list(live["main_results"]))
+    if state["entry"] == "refactor":
         pause(state, "manual-refactor", evidence(request.get("reason")))
     else:
         ensure_checkpoint(task, state)
-    return state
 
 
 def check_identity(identity, config):
@@ -168,7 +233,8 @@ def pause(state, kind, reason):
 
 
 def ordered(state, ids):
-    return [row["id"] for row in state["snapshot"]["components"] if row["id"] in ids]
+    snapshot = state["snapshot"]
+    return [row["id"] for row in snapshot["components"] if row["id"] in ids] if snapshot else []
 
 
 def unsafe(state):
@@ -187,6 +253,8 @@ def role_action(state, role, **context):
         "model": model, "effort": effort, "tool_release": state["tool_release"],
         "identity": None, "waiting": None, **context,
     }
+    if role != "reviewer" and (targets := selected_targets(state)) is not None:
+        state["actions"][token]["targets"] = targets
     return state["actions"][token]
 
 
@@ -205,7 +273,7 @@ def prior_source_rows(state, component):
 
 
 def pending_theorem_reviews(state):
-    if state.get("withdrawal") or state["entry"] == "refactor":
+    if not state["snapshot"] or state.get("withdrawal") or state["entry"] == "refactor":
         return set()
     reviewed = state.get("external_theorem_results", {})
     eligible = (set(state["safe"]) & set(state["snapshot"]["cone"])) - reviewed.keys()
@@ -281,12 +349,11 @@ def add_reviews(state):
             running += 1
 
 
-def queue_fixer(state, waits):
+def queue_fixer(state):
     current = state["round"]
     state["phase"] = "fix"
     role_action(state, "fixer", round=current["id"], issues=current["issues"], order=current["batch"],
-                cutoff=state["target"].get("cutoff"),
-                waiting={"kind": "reviewer-sources", "tokens": waits} if waits else None)
+                cutoff=state["target"].get("cutoff"))
 
 
 def validate_batch_groups(groups, issue_ids, issues):
@@ -309,17 +376,14 @@ def validate_batch_groups(groups, issue_ids, issues):
 
 def advance_review(state):
     add_reviews(state)
-    actions = state["actions"]
-    if any(not action["waiting"] for action in actions.values()):
-        return
     current = state["round"]
-    if not actions and not current["issues"]:
+    if state["actions"] or any(review["verdict"] is None for review in current["reviews"].values()):
+        return
+    if not current["issues"]:
         finish_round(state, set())
-    elif current["batch"] is not None and set(current["batch"]) == set(current["issues"]):
-        queue_fixer(state, list(actions))
     else:
         state["phase"] = "batch"
-        role_action(state, "batcher", round=current["id"], issues=current["issues"], pending_source_tokens=list(actions))
+        role_action(state, "batcher", round=current["id"], issues=current["issues"], pending_source_tokens=[])
 
 
 def refresh_statement_expression(state):
@@ -347,12 +411,15 @@ def reopen_review(state):
             require(action["role"] != "fixer" or not action["identity"], "cannot reopen an active Fixer")
             record(state, "review-resumed-before-fix", action=action)
             del state["actions"][token]
+    state["round"]["batch"] = None
     state["phase"] = "review"
 
 
 def dispatch(state, task):
     if state["phase"] != "dispatch" or state["actions"]:
         return
+    require(not state.get("scope") or state["goal"] is not None or state.get("goal_fallback") is not None,
+            "record the native Goal or its fallback with track-goal before resuming verification")
     refresh_statement_expression(state)
     snapshot = state["snapshot"]
     todo = unsafe(state) & set(snapshot["cone"])
@@ -389,7 +456,8 @@ def dispatch(state, task):
         return
     check_bound_sources(task, state)
     if state.get("compiled_digest") != live_digest(state):
-        record(state, "compiled-script", build=compile_script(task), snapshot_digest=live_digest(state))
+        record(state, "compiled-script", build=compile_script(task, target_ids=selected_targets(state)),
+               snapshot_digest=live_digest(state))
         state["compiled_digest"] = live_digest(state)
     if state["attempt"] is not None and state["target"]["project_type"] == "unpublished":
         state["phase"] = "compare"
@@ -504,13 +572,21 @@ def resolve_source(task, state, request):
     if "version_override" in request:
         require(status == "available" and isinstance(override, dict),
                 "an edition override requires an available source and explicit user confirmation")
-    if status == "unavailable" and action["role"] in ("reviewer", "fixer"):
+    user_confirmation = request.get("user_confirmation")
+    if user_confirmation is not None:
+        require(status == "unavailable" and action["role"] == "reviewer",
+                "confirm an unavailable source with the waiting Reviewer")
+        evidence(user_confirmation, field="user source confirmation")
+    if (status == "unavailable" and action["role"] in ("reviewer", "fixer")
+            and user_confirmation is None):
         record(state, "source-still-unavailable", action=action["token"], evidence=evidence(request.get("evidence")))
         if state["phase"] == "review":
             advance_review(state)
         return
     version = source_wait_version(wait.get("source_version"))
     resolution = {**wait, "source_version": version, "status": status, "evidence": evidence(request.get("evidence"))}
+    if user_confirmation is not None:
+        resolution["user_confirmation"] = user_confirmation
     if status == "available":
         reference = intake.checked_record(task.parent.parent, "reference", evidence(request.get("reference_id")))
         cutoff = state["target"].get("cutoff")
@@ -744,7 +820,17 @@ def finish_round(state, invalidated):
     if failed or invalidated:
         state["route"] = None
     state["safe"] = ordered(state, ((set(state["safe"]) | passed) & set(state["universe"])) - failed - invalidated)
-    for cid in passed & set(state["safe"]):
+    retain_round_passes(state, current, passed & set(state["safe"]))
+    retain_safe_evidence(state)
+    state["round"] = None
+    state["counters"]["rounds"] += 1
+    record(state, "round", round=current, invalidated=ordered(state, invalidated), safe=state["safe"],
+           unsafe=ordered(state, unsafe(state)))
+    state["phase"] = "dispatch"
+
+
+def retain_round_passes(state, current, accepted):
+    for cid in accepted:
         gates = current["reviews"][cid]["gates"]
         citations = [gate["sources"] for gate in gates if "sources" in gate]
         if citations:
@@ -752,12 +838,6 @@ def finish_round(state, invalidated):
         for gate in gates:
             if gate["gate"] == EXTERNAL_THEOREM_GATE:
                 state.setdefault("external_theorem_results", {})[cid] = gate
-    retain_safe_evidence(state)
-    state["round"] = None
-    state["counters"]["rounds"] += 1
-    record(state, "round", round=current, invalidated=ordered(state, invalidated), safe=state["safe"],
-           unsafe=ordered(state, unsafe(state)))
-    state["phase"] = "dispatch"
 
 
 def record_fix(state, action, request):
@@ -832,8 +912,15 @@ def result(task, state, request):
         if "pending_source_tokens" in request:
             require(request["pending_source_tokens"] == action["pending_source_tokens"],
                     "batch must preserve pending source tokens")
-        current["batch"] = ordered_issues
-        queue_fixer(state, list(state["actions"]))
+        if state["actions"] or any(review["verdict"] is None for review in current["reviews"].values()):
+            require(action["pending_source_tokens"], "finish every review before the Fixer handoff")
+            # An older release could dispatch Batcher while Reviewers were waiting.
+            # Keep that receipt in history and gather the complete batch later.
+            reopen_review(state)
+            advance_review(state)
+        else:
+            current["batch"] = ordered_issues
+            queue_fixer(state)
     elif role == "fixer":
         if "sources" in request:
             verify_source_rows(task, state, request["sources"])
@@ -961,7 +1048,9 @@ def route_result(task, state, action, request):
 
 def finish_route(state):
     delivery = state["delivery"]
-    if state["entry"] != "guided":
+    if state.get("scope"):
+        state["phase"] = "approved"
+    elif state["entry"] != "guided":
         state["phase"] = "complete"
     elif (delivery and delivery.get("pending_theorem_review")
           and delivery["approval"].get("route_review_result") == state["route"]):
@@ -1033,8 +1122,8 @@ def ensure_checkpoint(task, state):
     return checkpoint
 
 
-def compile_script(source):
-    return {"navigation_numbers": manuscript.verify_numbering(source / "main.tex")}
+def compile_script(source, *, target_ids=None):
+    return {"navigation_numbers": manuscript.verify_numbering(source / "main.tex", target_ids=target_ids)}
 
 
 def live_files(task, target):
@@ -1091,7 +1180,7 @@ def apply_candidate(task, state, request):
     require(staging.is_relative_to(task / "staging") and staging.is_dir(), "candidate must be isolated under staging/")
     files = script_files(staging)
     require(state["target"]["original_path"] not in files, "a candidate cannot edit the original")
-    candidate = manuscript.parse(staging / "main.tex")[0]
+    candidate = parse_script(staging / "main.tex", state)[0]
     require(proposal["snapshot_digest"] == candidate["snapshot_digest"], "candidate differs from the accepted proposal")
     invalidated, modified_targets = semantic_change(state["snapshot"], candidate, request)
     if modified_targets:
@@ -1101,7 +1190,7 @@ def apply_candidate(task, state, request):
                 and set(approval.get("targets", [])) == modified_targets,
                 "user refactor confirmation must bind this candidate and exact target changes")
     ensure_checkpoint(task, state)
-    build = compile_script(staging)
+    build = compile_script(staging, target_ids=selected_targets(state))
     require(script_files(staging) == files, "candidate changed during compilation")
     writes = {}
     for name in files:
@@ -1135,6 +1224,8 @@ def apply_candidate(task, state, request):
 
 
 def return_to_validation(state):
+    if state.get("verification"):
+        archive_verification(state, "revalidation")
     state["phase"] = "dispatch"
     state["route"] = None
     state["pause"] = None
@@ -1245,17 +1336,22 @@ def refactor_decision(task, state, request):
 
 
 def paper_input_certificate(approval):
-    return {key: approval[key] for key in (
+    certificate = {key: approval[key] for key in (
         "schema", "snapshot_digest", "components", "project_type", "cutoff",
         "math_review", "proof_obligations", "route_review",
     )} | {"purpose": "paper-input"}
+    if "targets" in approval:
+        certificate["targets"] = approval["targets"]
+    return certificate
 
 
 def retain_paper_input(task, delivery):
     """Keep the verified writing input usable after a game approval is revoked."""
     snapshot = delivery["snapshot_digest"]
     approval = paper_input_certificate(delivery["approval"])
-    path = confined(task, f"deliveries/paper-inputs/{snapshot}/approval.json")
+    scope = ("-" + hashlib.sha256(json_bytes(approval["targets"])).hexdigest()[:16]
+             if "targets" in approval else "")
+    path = confined(task, f"deliveries/paper-inputs/{snapshot}{scope}/approval.json")
     if not path.parent.exists():
         main = confined(task, delivery["approval_path"]).with_name("main.tex")
         path.parent.parent.mkdir(parents=True, exist_ok=True)
@@ -1279,17 +1375,19 @@ def verify_approval(task, state):
     report = report_digest(task, state["findings"])
     require(state["route"]["report_sha256"] == report, "hard finding documentation changed after route review")
     build = Path(tempfile.mkdtemp(prefix=".snapshot-", dir=task / "staging"))
-    main = manuscript.materialize_snapshot(task / "main.tex", build)
+    main = manuscript.materialize_snapshot(task / "main.tex", build, target_ids=selected_targets(state))
     filtered = manuscript.parse(main)[0]
     require([row["id"] for row in filtered["components"]] == state["snapshot"]["cone"],
             "materialized snapshot differs from the verified dependency union")
     check_bound_sources(task, state)
     build_result = compile_script(build)
-    require(manuscript.parse(task / "main.tex")[0]["snapshot_digest"] == live_digest(state) and root_target(task) == state["target"]
+    require(parse_script(task / "main.tex", state)[0]["snapshot_digest"] == live_digest(state)
+            and root_target(task) == state["target"]
             and report_digest(task, state["findings"]) == report, "working proof or source inputs changed during delivery preparation")
     digest = filtered["snapshot_digest"]
-    install = confined(task, f"deliveries/{digest}")
-    install.parent.mkdir(exist_ok=True)
+    receipt_dir = f"verified/{digest}-r{state['revision'] + 1}" if state.get("scope") else digest
+    install = confined(task, f"deliveries/{receipt_dir}")
+    install.parent.mkdir(parents=True, exist_ok=True)
     if install.exists():
         existing = manuscript.parse(install / "main.tex")[0]
         require(existing["snapshot_digest"] == digest, "a stored delivery snapshot has changed")
@@ -1306,14 +1404,24 @@ def verify_approval(task, state):
     public = state["target"]["project_type"] == "public"
     if public:
         approval["referee_comparison"] = True
+    if state.get("scope"):
+        approval["targets"] = state["snapshot"]["targets"]
     atomic_write(install / "approval.json", json_bytes(approval))
+    receipt = {"snapshot_digest": digest, "approval_path": str((install / "approval.json").relative_to(task)),
+               "approval": approval}
+    if state.get("scope"):
+        state["verification"] = {"outcome": "verified", **receipt}
+        state["phase"] = "complete"
+        record(state, "verification-ended", outcome="verified", snapshot_digest=digest,
+               working_snapshot_digest=live_digest(state), targets=state["snapshot"]["targets"],
+               approval_path=receipt["approval_path"])
+        return
     kinds = ["game"]
     if public:
         kinds.append("referee")
     elif not state.get("independent_paper"):
         kinds.append("paper")
-    delivery = {"snapshot_digest": digest, "approval_path": str((install / "approval.json").relative_to(task)),
-                "approval": approval, "products": {kind: {"status": "pending"} for kind in kinds}}
+    delivery = {**receipt, "products": {kind: {"status": "pending"} for kind in kinds}}
     if "paper" in kinds:
         delivery["paper_approval_path"] = retain_paper_input(task, delivery)["approval_path"]
         state["models"]["paper_writer"] = default_models()["paper_writer"]
@@ -1323,7 +1431,8 @@ def verify_approval(task, state):
 
 
 def withdrawal_delivery(task, state):
-    if state["entry"] != "guided" or state["target"]["project_type"] == "unpublished":
+    if state["target"]["project_type"] == "unpublished" or (
+            not state.get("scope") and state["entry"] != "guided"):
         state["phase"] = "delivery" if state.get("independent_paper") else "complete"
         finish_delivery_if_ready(state)
         return
@@ -1333,16 +1442,61 @@ def withdrawal_delivery(task, state):
         "report_findings": state["findings"], "report_sha256": report_digest(task, state["findings"]),
         "original_sha256": state["target"]["sha256"],
     }
-    path = "deliveries/withdrawal-approval.json"
+    path = (f"deliveries/withdrawals/r{state['revision'] + 1}/approval.json" if state.get("scope")
+            else "deliveries/withdrawal-approval.json")
     atomic_write(confined(task, path), json_bytes(approval))
     state["delivery"] = {"snapshot_digest": None, "approval_path": path, "approval": approval,
                          "products": {"referee": {"status": "pending"}}}
     state["phase"] = "delivery"
 
 
+def finish_withdrawal(task, state):
+    if state.get("scope"):
+        state["verification"] = {"outcome": "withdrawn", "withdrawal": state["withdrawal"],
+                                 "working_snapshot_digest": live_digest(state)}
+        state["phase"] = "complete"
+        record(state, "verification-ended", outcome="withdrawn", withdrawal=state["withdrawal"],
+               working_snapshot_digest=live_digest(state))
+    else:
+        withdrawal_delivery(task, state)
+
+
+def open_requested_deliveries(task, state):
+    verification = state.get("verification")
+    if not verification:
+        return
+    requested = state["delivery_requests"]
+    if verification["outcome"] == "withdrawn":
+        kinds = {"referee"} if "withdrawal-referee" in requested else set()
+    else:
+        kinds = requested.keys() - {"withdrawal-referee"}
+    delivery = state["delivery"]
+    kinds -= (delivery["products"].keys() if delivery else set())
+    if state.get("independent_paper"):
+        kinds -= {"paper"}
+    if not kinds:
+        return
+    require(state["goal"] is None or state["goal_complete"],
+            "close the verification Goal before starting the requested deliveries")
+    if verification["outcome"] == "withdrawn":
+        withdrawal_delivery(task, state)
+        return
+    receipt = {key: verification[key] for key in ("snapshot_digest", "approval_path", "approval")}
+    require(read_json(confined(task, receipt["approval_path"])) == receipt["approval"],
+            "the verified script approval changed before delivery")
+    if delivery is None:
+        delivery = state["delivery"] = {**receipt, "products": {}}
+    delivery["products"].update({kind: {"status": "pending"} for kind in sorted(kinds)})
+    if "paper" in kinds:
+        delivery["paper_approval_path"] = retain_paper_input(task, delivery)["approval_path"]
+    state["phase"] = "delivery"
+    record(state, "deliveries-started", requested={kind: requested[kind] for kind in sorted(kinds)},
+           snapshot_digest=delivery["snapshot_digest"])
+
+
 def verify_game_artifact(artifact, approval_path, approval):
     from game_developer import site_digest, site_inventory, browser_assets
-    from reference_ocr import check_markdown, metadata
+    from reference_ocr import check_markdown, export_pages, metadata
 
     require(artifact.is_dir(), "game must be the checked website directory")
     inventory = site_inventory(artifact)
@@ -1374,9 +1528,26 @@ def verify_game_artifact(artifact, approval_path, approval):
     data = {name: entry for name, entry in inventory.items() if name not in assets}
     transcripts = package.get("reference_texts", {})
     refs = {ref["key"]: ref for ref in package.get("references", [])}
-    require(isinstance(transcripts, dict) and
-            transcripts.keys() == (refs.keys() if manifest["launch_mode"] == "browser" else set()),
-            "game must bundle the transcription of each cited PDF")
+    plans = package.get("reference_page_plans")
+    expected = {}
+    if manifest["launch_mode"] == "browser":
+        if plans is None:
+            expected = dict.fromkeys(refs)
+        else:
+            require(isinstance(plans, dict) and plans.keys() == refs.keys(),
+                    "the game must record a page plan for every reference")
+            for key, ref in refs.items():
+                cited = sorted({page for loc in ref["locations"] for page in loc["physical_pages"]})
+                try:
+                    context, link_only, selected = export_pages(ref["pages"], cited, plans[key])
+                except ValueError as exc:
+                    raise Rejected(f"invalid reference page plan for {key}: {exc}") from exc
+                require(plans[key] == {"context_pages": context, "link_only_pages": link_only},
+                        f"invalid reference page plan for {key}")
+                if selected:
+                    expected[key] = selected
+    require(isinstance(transcripts, dict) and transcripts.keys() == expected.keys(),
+            "game must bundle exactly the transcriptions selected for distribution")
     transcript_paths = set()
     for key, entry in transcripts.items():
         require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", key) and ".." not in key,
@@ -1388,9 +1559,9 @@ def verify_game_artifact(artifact, approval_path, approval):
         pages = refs[key]["pages"]
         payload = (artifact / name).read_bytes()
         require(isinstance(original, str) and re.fullmatch(r"[a-f0-9]{64}", original)
-                and entry == dict(metadata(payload, pages, original), file=name),
+                and entry == dict(metadata(payload, pages, original, expected[key]), file=name),
                 f"unverified reference transcription: {key}")
-        check_markdown(payload, pages)
+        check_markdown(payload, pages, expected[key])
         transcript_paths.add(name)
     require(manifest.get("files") == data and
             data.keys() == ({"game.json", "reading-sentences.json"} if manifest["launch_mode"] == "browser"
@@ -1526,7 +1697,17 @@ def revoke_delivery(task, state, reason):
     if on_disk == previous:
         atomic_write(approval_path, json_bytes(revoked))
     supersede(state, reason)
-    state["goal_complete"] = None
+    if state.get("verification"):
+        archive_verification(state, reason)
+    else:
+        state["goal_complete"] = None
+
+
+def archive_verification(state, reason):
+    record(state, "earlier-verification", verification=state.get("verification"), goal=state["goal"],
+           goal_complete=state.get("goal_complete"), goal_fallback=state.get("goal_fallback"),
+           scope=state.get("scope"), reason=reason)
+    state.update(verification=None, goal=None, goal_complete=None, goal_fallback=None)
 
 
 def incident(task, state, request):
@@ -1658,45 +1839,60 @@ def takeover(state, request):
             and not state.get("goal_complete"),
             "takeover requires a paused, unfinished task with a coordinator")
     confirmation = evidence(request.get("confirmation"))
-    goal = optional_goal(request)
+    scoped = bool(state.get("scope"))
+    goal, fallback = goal_tracking(request, required=scoped)
     previous_goal = state.get("goal")
     if previous_goal is not None:
-        require(goal is not None, "takeover of a Goal-bound task requires a real replacement Goal receipt")
-        require(goal["id"] != previous_goal["id"], "the Goal has not changed")
+        if scoped:
+            ended = request.get("previous_goal_end")
+            require(isinstance(ended, dict) and ended.get("id") == previous_goal["id"],
+                    "record the closure of the previous Goal before taking over")
+            evidence(ended.get("evidence"), field="previous Goal closure")
+            require(not goal or goal["id"] != previous_goal["id"], "the Goal has not changed")
+        else:
+            require(goal is not None, "takeover of a Goal-bound task requires a real replacement Goal receipt")
+            require(goal["id"] != previous_goal["id"], "the Goal has not changed")
     coordinator = request.get("coordinator")
     session = check_identity(coordinator, state["models"]["coordinator"])
     require(session != state["coordinator"]["session"] and session not in state["used_sessions"],
             "takeover requires a new coordinator session")
     record(state, "takeover", previous_goal=state["goal"], previous_coordinator=state["coordinator"],
-           goal=goal, coordinator=coordinator, confirmation=confirmation)
+           previous_goal_end=request.get("previous_goal_end"),
+           previous_outcome="transferred" if scoped and previous_goal else None,
+           goal=goal, goal_fallback=fallback, coordinator=coordinator, confirmation=confirmation)
     state["goal"] = goal
+    state["goal_fallback"] = fallback
     state["coordinator"] = coordinator
 
 
 def start_entry(task, state, request):
     require(state["phase"] == "complete" or (state["phase"] == "paused"
              and request.get("abandon_evidence")), "finish or explicitly abandon the existing task first")
-    entry = request.get("entry")
-    require(entry in ("guided", "verify", "refactor"), "unknown starting entry")
+    models = copy.deepcopy(state["models"])
+    models["paper_writer"] = default_models()["paper_writer"]
+    fields = entry_fields(state["target"], request, models)
+    entry = fields["entry"]
+    if previous_goal := state.get("goal"):
+        if state.get("scope") and not state.get("goal_complete"):
+            ended = request.get("previous_goal_end")
+            require(isinstance(ended, dict) and ended.get("id") == previous_goal["id"],
+                    "settle the prior verification Goal before starting a new entry")
+            state["goal_complete"] = evidence(ended.get("evidence"), field="previous Goal closure")
+        require(not fields["goal"] or fields["goal"]["id"] != previous_goal["id"],
+                "a new entry cannot reuse the previous closed Goal")
     if state["phase"] == "paused":
         evidence(request["abandon_evidence"])
         record(state, "abandoned", round=state["round"], pause=state["pause"], evidence=request["abandon_evidence"])
     if retained := state.pop("independent_paper", None):
         record(state, "earlier-paper-delivery", delivery=retained)
-    state["entry"] = entry
+    if earlier := state.pop("delivery", None):
+        record(state, "earlier-delivery", delivery=earlier)
+    archive_verification(state, "new entry")
+    state.pop("scope", None)
+    state.pop("delivery_requests", None)
+    state.update(fields, delivery=None)
+    rebind_scope(state, parse_script(task / "main.tex", state)[0])
     state["phase"] = "dispatch"
-    state["goal"] = optional_goal(request)
-    state["goal_complete"] = None
-    state["coordinator"] = request.get("coordinator")
-    state["tool_release"] = evidence(request.get("tool_release"))
-    state["models"]["paper_writer"] = default_models()["paper_writer"]
-    for role, config in request.get("models", {}).items():
-        require(role in state["models"] and isinstance(config, list) and len(config) == 2, f"invalid role: {role}")
-        require(role != "paper_writer" or config == state["models"][role],
-                "the unpublished paper Writer model and effort are fixed")
-        state["models"][role] = [evidence(config[0]), evidence(config[1])]
-    if entry != "refactor":
-        check_identity(state["coordinator"], state["models"]["coordinator"])
     state["pause"] = None
     state["round"] = None
     state["route"] = None
@@ -1709,7 +1905,60 @@ def start_entry(task, state, request):
     if entry == "refactor":
         pause(state, "manual-refactor", evidence(request.get("reason")))
     else:
+        record(state, "scope-confirmed", scope=state["scope"])
         ensure_checkpoint(task, state)
+
+
+def rebind_scope(state, snapshot, *, keep_round_passes=False):
+    previous, current = components(state["snapshot"]), components(snapshot)
+    unchanged = {cid for cid in previous.keys() & current.keys()
+                 if previous[cid] == current[cid] and cid in snapshot["cone"]}
+    safe = set(state["safe"]) & unchanged
+    if keep_round_passes and (running := state["round"]):
+        accepted = {cid for cid, review in running["reviews"].items()
+                    if review["verdict"] == "pass" and cid in unchanged}
+        safe |= accepted
+        retain_round_passes(state, running, accepted)
+    state["snapshot"] = snapshot
+    state["universe"] = ordered(state, (set(state["universe"]) & set(snapshot["cone"])) | set(snapshot["main_results"]))
+    state["safe"] = ordered(state, safe)
+    retain_safe_evidence(state)
+    state["explored_digest"] = None
+
+
+def change_scope(task, state, request):
+    require(state["entry"] in ("guided", "verify") and not state.get("verification")
+            and state["phase"] in ("dispatch", "review", "batch", "fix", "explore", "route", "approved", "paused"),
+            "change the target list at a verification checkpoint")
+    require(not state["withdrawal"] and not state["attempt"]
+            and not (state["round"] and state["round"]["staging"]),
+            "preserve and settle the staged work before changing the target list")
+    previous = state.get("scope") or {"legacy_targets": state["snapshot"]["targets"]}
+    scope = confirmed_scope(request)
+    state["scope"] = scope
+    state.setdefault("delivery_requests", {})
+    if set(selected_targets(state)) == set(state["snapshot"]["targets"]) and "legacy_targets" not in previous:
+        record(state, "scope-confirmed", scope=scope)
+        return
+    snapshot = parse_script(task / "main.tex", state)[0]
+    record(state, "scope-changed", previous=previous, scope=scope, round=state["round"],
+           actions=list(state["actions"].values()))
+    rebind_scope(state, snapshot, keep_round_passes=True)
+    state.update(round=None, actions={}, route=None)
+    if state["phase"] == "paused":
+        state["pause"]["resume"] = "dispatch"
+    else:
+        state["phase"] = "dispatch"
+
+
+def track_goal(state, request):
+    require(state.get("scope") and not state["goal"] and not state.get("goal_fallback")
+            and ((state["phase"] == "setup" and not state["snapshot"])
+                 or (state["phase"] == "dispatch" and not state.get("verification"))),
+            "tracking is already bound or this is not a verification start")
+    goal, fallback = goal_tracking(request, required=True)
+    state.update(goal=goal, goal_fallback=fallback)
+    record(state, "verification-tracking", goal=goal, goal_fallback=fallback)
 
 
 def operation(task, state, request):
@@ -1727,9 +1976,15 @@ def operation(task, state, request):
         elif state["phase"] == "delivery" and pending_theorem_reviews(state):
             defer_theorem_delivery(state)
         elif state["phase"] == "withdrawn":
-            withdrawal_delivery(task, state)
+            finish_withdrawal(task, state)
         elif state["phase"] == "review":
             advance_review(state)
+        elif state["phase"] in ("batch", "fix") and any(action["role"] == "reviewer"
+                                                        for action in state["actions"].values()):
+            reopen_review(state)
+            advance_review(state)
+        elif state.get("scope") and state["phase"] in ("complete", "delivery"):
+            open_requested_deliveries(task, state)
         else:
             dispatch(state, task)
     elif op == "bind":
@@ -1788,14 +2043,33 @@ def operation(task, state, request):
         incident(task, state, request)
     elif op == "start":
         start_entry(task, state, request)
+    elif op == "set-scope":
+        change_scope(task, state, request)
+    elif op == "track-goal":
+        track_goal(state, request)
+    elif op == "request-delivery":
+        require(state.get("scope"), "delivery requests need a confirmed verification run")
+        requests = delivery_requests(state["target"], request)
+        require(requests, "record at least one requested product")
+        if state.get("withdrawal"):
+            require(requests.keys() == {"withdrawal-referee"}, "only a requested public withdrawal report is available")
+        state["delivery_requests"].update(requests)
+        record(state, "deliveries-requested", requests=requests)
     elif op == "takeover":
         takeover(state, request)
     elif op == "select-release":
         select_release(state, request)
     elif op == "goal-complete":
         require(state["phase"] == "complete" and state["goal"]
+                and (not state.get("scope") or state.get("verification"))
                 and request.get("goal_id") == state["goal"]["id"], "the active Goal is not ready")
-        state["goal_complete"] = evidence(request.get("evidence"))
+        receipt = evidence(request.get("evidence"))
+        require(not state.get("goal_complete") or state["goal_complete"] == receipt,
+                "retain the original Goal closure receipt")
+        if not state.get("goal_complete"):
+            state["goal_complete"] = receipt
+            record(state, "goal-completed", goal_id=request["goal_id"], evidence=receipt,
+                   outcome=(state.get("verification") or {}).get("outcome"))
     else:
         raise Rejected(f"unknown operation: {op}")
     if delivery := state.get("delivery"):
@@ -1815,7 +2089,7 @@ def journal_writes(task, old, state, before, writes):
 
     for name in writes:
         require(file_digest(confined(task, name)) == before.get(name), f"concurrent change in {name}; keep the original candidate")
-    require(manuscript.parse(task / "main.tex")[0]["snapshot_digest"] == live_digest(old),
+    require(parse_script(task / "main.tex", old)[0]["snapshot_digest"] == live_digest(old),
             "live script changed during candidate compilation or rollback preparation")
     journal = {
         "expected_revision": old["revision"],
@@ -1864,7 +2138,7 @@ def replay_journal(task):
             os.replace(path, saved)
         else:
             atomic_write(path, data)
-    require(manuscript.parse(task / "main.tex")[0]["snapshot_digest"] == live_digest(state),
+    require(parse_script(task / "main.tex", state)[0]["snapshot_digest"] == live_digest(state),
             "saved script differs from the staged candidate; retain pending journal")
     ensure_checkpoint(task, state)
     atomic_write(task / STATE_FILE, json_bytes(state))
@@ -1890,7 +2164,13 @@ def compact_display(result):
         return result
     summary = {key: ledger[key] for key in ("schema", "revision", "phase", "tool_release", "safe", "universe")}
     summary["round"] = {"id": ledger["round"]["id"]} if ledger.get("round") else None
-    summary["snapshot"] = {key: ledger["snapshot"][key] for key in ("snapshot_digest", "cone")}
+    summary["snapshot"] = ({key: ledger["snapshot"][key] for key in ("snapshot_digest", "cone")}
+                           if ledger["snapshot"] else None)
+    for key in ("scope", "goal", "goal_fallback", "goal_complete", "delivery_requests"):
+        if key in ledger:
+            summary[key] = ledger[key]
+    if verification := ledger.get("verification"):
+        summary["verification"] = {key: value for key, value in verification.items() if key != "approval"}
     return {**result, "state": summary}
 
 
@@ -1906,7 +2186,8 @@ def transact(task, request):
             try:
                 stale = state is not None and (
                     root_target(task) != state["target"] or
-                    manuscript.parse(task / "main.tex")[0]["snapshot_digest"] != live_digest(state))
+                    (state["snapshot"] is not None and
+                     parse_script(task / "main.tex", state)[0]["snapshot_digest"] != live_digest(state)))
             except (OSError, ValueError, KeyError, TypeError):
                 stale = True
             return display(state, stale=stale, pending=pending.exists())
@@ -1915,16 +2196,37 @@ def transact(task, request):
             return display(replay_journal(task))
         require(not pending.exists(), "candidate write interrupted; run recover")
         target = root_target(task)
-        live = manuscript.parse(task / "main.tex")[0]
         if not state:
-            require(op == "init", "initialize or resume a task before mutating it")
+            require(op in ("begin", "init"), "initialize or resume a task before mutating it")
             (task / "staging").mkdir(exist_ok=True)
             require(not (task / "blackboard.json").exists(), "preserve and reconcile the legacy state before initialization")
-            state = init(task, target, live, request)
+            state = init(task, target, request, preparing=op == "begin")
             atomic_write(path, json_bytes(state))
             return display(state)
         require(state["schema"] == 1, "unsupported state schema")
         require(request.get("expected_revision") == state["revision"], "stale ledger revision; reload status")
+        if state["snapshot"] is None:
+            require(target == state["target"], "target changed during verification setup")
+            if op == "init" and state["phase"] == "setup":
+                attach_script(task, state, request)
+            elif op == "track-goal":
+                track_goal(state, request)
+            elif op == "pause" and state["phase"] == "setup":
+                kind = request.get("kind")
+                require(kind in ("user", "capability"), "setup pause needs a user or capability reason")
+                pause(state, kind, evidence(request.get("evidence")))
+            elif op == "takeover" and state["phase"] == "paused":
+                takeover(state, request)
+            elif op == "refactor-decision" and state["phase"] == "paused" and request.get("decision") == "resume":
+                record(state, "user-decision", decision={"confirmation": evidence(request.get("confirmation")),
+                                                         "decision": "resume"}, pause=state["pause"])
+                state.update(phase="setup", pause=None)
+            else:
+                raise Rejected("finish the verification setup before running that operation")
+            state["revision"] += 1
+            atomic_write(path, json_bytes(state))
+            return display(state)
+        live, _ = parse_script(task / "main.tex", state)
         require(target == state["target"] and live["snapshot_digest"] == live_digest(state),
                 "target or live script changed outside the saved transaction; reject stale results")
         journal_operation = op in ("apply-candidate", "rollback")

@@ -319,12 +319,12 @@ def preceding_proof_excerpt(text):
     return ''
 
 
-def parse(main):
-    clean, full, _, _ = read_assembly(main)
+def parse(main, *, target_ids=None):
+    clean, full, _, _ = read_assembly(main, target_ids=target_ids)
     return clean, full
 
 
-def read_assembly(main):
+def read_assembly(main, *, target_ids=None):
     main = Path(main).resolve(strict=True)
     prefix, body, suffix = split_document(main.read_bytes().decode('utf-8'))
     visible_body = uncomment(body)
@@ -527,8 +527,15 @@ def read_assembly(main):
         component['reference_labels'] = {label: labels[label] for label in REFERENCE.findall(uncomment(component['text']))
                                          if label in labels}
 
-    cone = dependency_cone(targets, byid)
-    validate_dependencies(components, byid, nodes, targets, cone, unknown)
+    active_targets = targets
+    if target_ids is not None:
+        selected = set(target_ids)
+        if not selected or not selected <= set(targets):
+            raise Invalid('Confirmed targets must be Main Results statements: '
+                          + ', '.join(sorted(selected - set(targets))))
+        active_targets = [cid for cid in targets if cid in selected]
+    cone = dependency_cone(active_targets, byid)
+    validate_dependencies(components, byid, nodes, [cid for cid in targets if cid in cone], cone, unknown)
     selected = filtered_body(body, events, components, cone)
     common = resource_files(root, [prefix, selected])
     resources = dict(common)
@@ -544,8 +551,10 @@ def read_assembly(main):
         component['renderer_digest'] = digest(json.dumps([prefix, bound], sort_keys=True))
     shared = {
         'schema': 1, 'validated': True, 'validation_scope': 'literal TeX assembly and dependency order',
-        'main_digest': digest(prefix + body + suffix), 'targets': targets, 'nodes': nodes,
-        'main_results': [c['id'] for c in components if c['section'] == 1],
+        'main_digest': digest(prefix + body + suffix), 'targets': active_targets, 'nodes': nodes,
+        'main_results': [c['id'] for c in components if c['section'] == 1 and
+                         (target_ids is None or c['id'] in active_targets
+                          or (c['type'] == 'convention' and c['id'] in cone))],
         'cone': [c['id'] for c in components if c['id'] in cone],
         'open_obligations': [c['id'] for c in components if c['id'] in cone and c['type'] == 'proof'
                              and (not uncomment(c['text']).strip() or re.search(r'\\MSgap\b', uncomment(c['text'])))],
@@ -618,10 +627,10 @@ def retained_citation_keys(prefix, body, components, resources):
     return set().union(*(cited_keys(text) for text in kept_sources))
 
 
-def materialize_snapshot(source_main, destination):
+def materialize_snapshot(source_main, destination, *, target_ids=None):
     """Write the current dependency cone and its resources to an empty destination."""
     source_main = Path(source_main).resolve(strict=True)
-    current, full, (prefix, body, suffix, events), resources = read_assembly(source_main)
+    current, full, (prefix, body, suffix, events), resources = read_assembly(source_main, target_ids=target_ids)
     destination = Path(destination).resolve()
     if destination == source_main.parent:
         raise Invalid('Use an isolated snapshot directory.')
@@ -649,11 +658,12 @@ def materialize_snapshot(source_main, destination):
             path.write_bytes(data)
         (staged / 'main.tex').write_text(assembled, encoding='utf-8')
         filtered, _ = parse(staged / 'main.tex')
-        if filtered['targets'] != current['targets'] or filtered['cone'] != current['cone']:
+        expected_roots = [c['id'] for c in active if c['section'] == 1 and c['type'] == 'statement']
+        if filtered['targets'] != expected_roots or filtered['cone'] != current['cone']:
             raise Invalid('Filtered assembly changed mathematical reachability.')
         if [c['id'] for c in filtered['components']] != current['cone']:
             raise Invalid('Filtered assembly retained components outside the dependency cone.')
-        if parse(source_main)[0]['snapshot_digest'] != current['snapshot_digest']:
+        if parse(source_main, target_ids=target_ids)[0]['snapshot_digest'] != current['snapshot_digest']:
             raise Invalid('Game script changed while the snapshot was being prepared.')
         os.rename(staged, destination)
     return destination / 'main.tex'
@@ -822,7 +832,7 @@ def adoption_sentence(locations):
     return 'We adopt the settings of ' + ' and '.join(parts) + '.'
 
 
-def verify_numbering(main):
+def verify_numbering(main, *, target_ids=None):
     """Compile a private copy and check actual PDF reference and navigation text."""
     main = Path(main).resolve(strict=True)
     old = main.read_text(encoding='utf-8')
@@ -841,7 +851,7 @@ def verify_numbering(main):
     with tempfile.TemporaryDirectory(prefix='proof2game-numbering-') as folder:
         # The work draft may contain archived sources and gaps. Compile the
         # exact assembly a player will receive and compare its new numbering.
-        compiled = materialize_snapshot(main, Path(folder) / 'build')
+        compiled = materialize_snapshot(main, Path(folder) / 'build', target_ids=target_ids)
         _, full = parse(compiled)
         build = compiled.parent
         environment = dict(os.environ, openin_any='p', openout_any='p', max_print_line='1024')
@@ -897,6 +907,7 @@ def main():
     parser.add_argument('main', type=Path)
     parser.add_argument('--component')
     parser.add_argument('--gate')
+    parser.add_argument('--targets', nargs='+', metavar='ID', help='The confirmed Main Results statement IDs.')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--formal-lines', nargs=2, type=int, metavar=('FIRST', 'LAST'))
     args = parser.parse_args()
@@ -904,17 +915,17 @@ def main():
         if args.command == 'snapshot':
             if args.output is None:
                 parser.error('snapshot requires --output DIRECTORY')
-            result = {'main': str(materialize_snapshot(args.main, args.output))}
+            result = {'main': str(materialize_snapshot(args.main, args.output, target_ids=args.targets))}
         elif args.command == 'payload':
-            result = review_payload(args.main, args.component, args.gate)
+            result = review_payload(args.main, args.component, args.gate, parsed=parse(args.main, target_ids=args.targets))
         elif args.command == 'verify-pdf':
-            result = {'numbers': verify_numbering(args.main)}
+            result = {'numbers': verify_numbering(args.main, target_ids=args.targets)}
         elif args.command == 'migrate-statement':
             if args.component is None or args.formal_lines is None:
                 parser.error('migrate-statement requires --component ID --formal-lines FIRST LAST')
             result = migrate_statement(args.main.resolve(strict=True), args.component, *args.formal_lines)
         else:
-            result, _ = parse(args.main)
+            result, _ = parse(args.main, target_ids=args.targets)
     except (OSError, ValueError) as exc:
         parser.exit(2, f'{exc}\n')
     print(json.dumps(result, ensure_ascii=False, indent=2))

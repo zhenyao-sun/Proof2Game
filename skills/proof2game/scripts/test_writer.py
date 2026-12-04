@@ -151,6 +151,17 @@ class WriterTests(unittest.TestCase):
         with self.assertRaisesRegex(writer.Rejected, "does not match"):
             writer.applicable_inputs("paper", self.main)
 
+    def test_writer_gets_confirmed_targets_without_treating_a_root_dependency_as_a_target(self):
+        self.write(self.approval_path, {**self.approval, "targets": ["zero-plus"]})
+        with self.assertRaisesRegex(ValueError, "beyond the confirmed target dependencies"):
+            writer.approved_snapshot(self.main)
+        proof = self.snapshot / "other-proof.tex"
+        proof.write_text(proof.read_text() + r" Now apply Theorem~\ref{ms:plus-zero}.")
+        snapshot, _ = manuscript.parse(self.main)
+        self.write(self.approval_path, {**self.approval, "snapshot_digest": snapshot["snapshot_digest"],
+                                         "targets": ["zero-plus"]})
+        self.assertEqual(writer.approved_snapshot(self.main)[1], ["zero-plus"])
+
     def test_legacy_public_findings_remain_bound_and_public_cannot_write_paper(self):
         target, report = self.public_input()
         self.assertEqual(writer.applicable_inputs("referee", self.main, target)["report_findings"][0]["id"], "F1")

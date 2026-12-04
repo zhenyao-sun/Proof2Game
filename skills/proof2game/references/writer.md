@@ -2,7 +2,7 @@
 
 ## Complete paper
 
-These instructions are for the coordinator. For a user's unpublished project, start a fresh, independent session with `gpt-6.2-astra / ultra` after the game script is fully verified. Use the same model and effort for the first paper and each revision. Check the actual session and configuration.
+Start Writer only for an explicitly requested output, after closing the applicable verification Goal. For a user's unpublished project, start a fresh, independent session with `gpt-6.2-astra / ultra` after the game script is fully verified. Use the same model and effort for the first paper and each revision. Check the actual session and configuration.
 
 Give the session the task, a fresh output workspace, the complete verified game-script materials, and all available feedback, including the author's preferences as expressed. Tell the Writer that the script has passed verification. Use the [retained paper input](state.md#delivery) for the script binding in the ledger and the build commands. For the first paper, leave the original project manuscript out of the materials. For a revision, include the exact user-designated draft and identify it as the manuscript to revise. Keep the game script and verification state read-only.
 
@@ -17,7 +17,7 @@ python3 "$skill/scripts/writer.py" finish "${inputs[@]}" --bundle "$bundle"
 python3 "$skill/scripts/writer.py" verify "${inputs[@]}" --bundle "$bundle"
 ```
 
-The compiler records the source and PDF and checks the local build inputs. Deliver the clean compiled PDF and the independent source directory with its resources. For a guided task, record the checked and delivered outputs in the ledger, keep the receipt for recovery, and finish the same task and any bound Goal after all applicable products have been delivered. The game and paper can be produced in parallel after verification. If the author confirms withdrawal of the last target in guided verification, save the unpublished task and explain the outcome.
+The compiler records the source and PDF and checks the local build inputs. Deliver the clean compiled PDF and the independent source directory with its resources. Record the checked and delivered output in the ledger and retain its receipt for recovery. The game and paper can be produced in parallel after verification. If the author confirms withdrawal of the last target in guided verification, save the unpublished task and explain the outcome.
 
 ## Revise a delivered paper
 
@@ -34,7 +34,7 @@ For a baseline in another format, use a checked TeX rendition with `--baseline-v
 
 ## Referee report
 
-Use the configured public referee Writer model and effort (defaults `gpt-6.2-sol / ultra`). Use the preserved original and verified findings on withdrawal of the final target. For active targets, use the same filtered approved script used by the game. Deliver the checked editable Markdown even when there are no confirmed flaws.
+Use the configured public referee Writer model and effort (defaults `gpt-6.2-sol / ultra`). For a requested hard-error report after final withdrawal, use the preserved original and verified findings after the withdrawal has been recorded and any Goal has ended. For active targets, use the same filtered approved script used by the game. Deliver the checked editable Markdown even when there are no confirmed flaws.
 
 Read the full bundled [Humanizer v4.0.0 instructions](humanizer/SKILL.md) before drafting. Use its embedded mode throughout drafting, editing and self-check. Apply every instruction that fits the public report. Resolve conflicts in favor of the Proof2Game user requirements and preserve the required headings, exact quotations, notation, hypotheses, citations, and degree of certainty. Compare the revised passages with their sources.
 
@@ -61,7 +61,7 @@ The approved snapshot binds the preserved original by `original_sha256` and reco
 
 ## Prepare and check the referee report
 
-Use these commands for a guided report or its replacement. Substitute actual absolute paths.
+Use these commands for a requested report or its replacement. Substitute actual absolute paths.
 
 ```bash
 # Verified public project with active targets
@@ -92,6 +92,6 @@ Completion requires `receipt.json` and verification against the same inputs and 
 
 ## Incidental problems in shared inputs
 
-During guided delivery, when a material mathematical problem in the shared English script becomes evident during game or public referee delivery work, immediately send the coordinator the snapshot digest, affected target and component labels, exact location, evidence, impact and relevant artifact version. The coordinator pauses the affected game and applicable public referee report, informs the user of any already-delivered affected version, and returns the issue to verification. Regenerate from the revalidated snapshot and identify each superseded version.
+During delivery, when a material mathematical problem in the shared English script becomes evident during game or public referee delivery work, immediately send the coordinator the snapshot digest, affected target and component labels, exact location, evidence, impact and relevant artifact version. The coordinator pauses the affected game and applicable public referee report, informs the user of any already-delivered affected version, and returns the issue to verification. Regenerate from the revalidated snapshot and identify each superseded version.
 
 Apply the same procedure if checked report evidence undermines a necessary detour, providing both the original counterexample and affected route. If a verified final-withdrawal report can no longer rely on its counterexample and there is no other verified evidence for the withdrawal, give the coordinator the precise mistake for `refactor`, where the user decides whether to restore verification or keep the withdrawal. Use separate versioned output directories so valid existing artifacts and recovery information remain available.

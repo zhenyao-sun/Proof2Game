@@ -1,4 +1,4 @@
 interface:
   display_name: "Proof2Game"
-  short_description: "Verify a math draft and build a learning game"
-  default_prompt: "Use $proof2game to work through my manuscript, verify its game script, and build the applicable deliverables. A native Codex Goal is optional."
+  short_description: "Verify a mathematics manuscript"
+  default_prompt: "Use $proof2game to confirm my target theorems, then verify them under a Codex Goal where supported and share the script and review record."

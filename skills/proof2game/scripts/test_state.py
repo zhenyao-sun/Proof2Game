@@ -31,23 +31,130 @@ class Ledger(unittest.TestCase):
         (self.task / "original.md").write_text("Fixture manuscript\n")
         self.serial = 0
 
-    def init(self, entry="verify", kind="unpublished", **overrides):
+    def scope(self, *ids):
+        snapshot = state.manuscript.parse(self.task / "main.tex")[0] if not ids else None
+        return {"targets": [{"id": cid, "number": cid, "statement": "Synthetic theorem " + cid}
+                            for cid in (ids or snapshot["targets"])],
+                "confirmation": "Synthetic user confirmed the exact theorem list."}
+
+    def init(self, entry="verify", kind="unpublished", *, legacy=False, **overrides):
         target = {"id": self.task.name, "project_type": kind, "original_path": "original.md",
                   "sha256": state.file_digest(self.task / "original.md"),
                   "cutoff": "2023-01-01" if kind == "public" else None,
                   "public_date": "2023-01-01" if kind == "public" else None}
         (self.task / "target.json").write_bytes(state.json_bytes(target))
-        self.data = state.transact(self.task, {
+        request = {
             "op": "init", "entry": entry, "tool_release": "fixture-release",
             "coordinator": {"session": "fixture-main", "model": "gpt-6.2-sol", "effort": "medium",
                             "evidence": "synthetic coordinator fixture"},
             "goal": {"id": "fixture-goal", "evidence": "synthetic Goal fixture"},
+            **({"scope": self.scope()} if entry != "refactor" and "scope" not in overrides else {}),
+            **({"deliveries": {"game": "requested", "referee" if kind == "public" else "paper": "requested"}}
+               if entry == "guided" else {}),
             **overrides,
-        })
+        }
+        if request["goal"] is None and entry != "refactor":
+            request.setdefault("goal_fallback", {"reason": "unavailable", "evidence": "Synthetic ledger-only host"})
+        self.data = state.transact(self.task, request)
+        if legacy:
+            ledger = self.data["state"]
+            for key in ("scope", "verification", "delivery_requests", "goal_fallback"):
+                ledger.pop(key, None)
+            ledger["snapshot"] = state.manuscript.parse(self.task / "main.tex")[0]
+            (self.task / state.STATE_FILE).write_bytes(state.json_bytes(ledger))
+            self.data = state.transact(self.task, {"op": "status"})
 
     def change(self, op, **fields):
         self.data = state.transact(self.task, {"op": op, "expected_revision": self.data["state"]["revision"], **fields})
         return self.data["state"]
+
+    def finish_and_open_delivery(self):
+        sealed = self.change("advance")
+        self.assertEqual(sealed["phase"], "complete")
+        self.assertEqual(sealed["verification"]["outcome"], "verified")
+        if sealed["goal"]:
+            self.change("goal-complete", goal_id=sealed["goal"]["id"], evidence="Synthetic actual Goal closure")
+        return self.change("advance")
+
+    def add_other_target(self):
+        main = self.task / "main.tex"
+        assembly = main.read_text()
+        assembly = assembly.replace(
+            r"\section{Detailed Proofs}",
+            "\\MSstatement{other}{components/other.tex}{other-proof}{Theorem}{Separate result}\n"
+            r"\section{Detailed Proofs}",
+        )
+        assembly = assembly.replace(
+            r"\begin{bibdiv}",
+            "\\MSnode{other}{1}\n"
+            "\\MScomponent{other-proof}{proof}{components/other-proof.tex}{other}{}{}\n"
+            "\\MSendnode\n\n" + r"\begin{bibdiv}",
+        )
+        main.write_text(assembly)
+        (self.task / "components/other.tex").write_text(r"\begin{MSresult}The number two is positive.\end{MSresult}")
+        (self.task / "components/other-proof.tex").write_text(r"\MSgap{Independent task}")
+
+    def test_confirmed_setup_precedes_build_and_only_selected_targets_finish(self):
+        self.add_other_target()
+        original = self.task / "main.tex"
+        deferred = self.task / "unassembled.txt"
+        original.rename(deferred)
+        confirmed = self.scope("main")
+        with self.assertRaisesRegex(state.Rejected, "confirm the target theorem list"):
+            self.init("guided", op="begin", scope=None, goal=None, goal_fallback=None)
+        self.init("guided", op="begin", scope=confirmed, goal=None, goal_fallback=None, deliveries={})
+        self.assertEqual(self.data["state"]["phase"], "setup")
+        self.assertFalse(self.data["stale"])
+        original_text = deferred.read_bytes()
+        deferred.rename(original)
+        with self.assertRaisesRegex(state.Rejected, "native Goal or its fallback"):
+            self.change("init")
+        self.change("track-goal", goal={"id": "new-native-goal", "evidence": "Synthetic host response"})
+        self.change("init")
+        self.assertEqual(self.change("advance")["snapshot"]["targets"], ["main"])
+        self.assertEqual({action["component"] for action in self.actions()}, {"main", "setting"})
+        self.assertEqual(self.evaluate(), "route")
+        self.result(self.action(role="simplification"), "no-simplification")
+        finished = self.change("advance")
+        self.assertEqual(finished["phase"], "complete")
+        self.assertIsNone(finished["delivery"])
+        certificate = self.task / finished["verification"]["approval_path"]
+        self.assertEqual(state.read_json(certificate)["targets"], ["main"])
+        sealed, _ = state.manuscript.parse(certificate.with_name("main.tex"))
+        self.assertEqual(sealed["targets"], ["main"])
+        self.assertFalse((certificate.parent / "components/other-proof.tex").exists())
+        self.assertEqual(original.read_bytes(), original_text)
+        self.change("request-delivery", deliveries={"game": "Synthetic user now asks for export."})
+        with self.assertRaisesRegex(state.Rejected, "close the verification Goal"):
+            self.change("advance")
+        self.change("goal-complete", goal_id="new-native-goal", evidence="Synthetic host reports completion.")
+        self.assertEqual(set(self.change("advance")["delivery"]["products"]), {"game"})
+
+    def test_scope_change_keeps_goal_and_still_bound_completed_reviews(self):
+        self.add_other_target()
+        self.init(scope=self.scope("main"))
+        self.change("advance")
+        self.pass_component("main")
+        previous = self.data["state"]
+        self.change("set-scope", scope=self.scope("main", "other"))
+        self.assertEqual(self.data["state"]["goal"], previous["goal"])
+        self.assertEqual(self.data["state"]["counters"], previous["counters"])
+        self.assertIn("main", self.data["state"]["safe"])
+        self.change("advance")
+        self.assertEqual({action["component"] for action in self.actions()}, {"setting", "other"})
+
+    def test_last_target_withdrawal_closes_goal_without_a_successful_verification(self):
+        self.init("guided", deliveries={})
+        self.change("pause", kind="refactor", evidence="Synthetic reason to withdraw.")
+        self.change("refactor-decision", decision="withdraw-last", targets=["main"],
+                    confirmation="Synthetic user withdraws the last target.", evidence="Synthetic counterevidence.")
+        finished = self.change("advance")
+        self.assertEqual(finished["phase"], "complete")
+        self.assertEqual(finished["verification"]["outcome"], "withdrawn")
+        self.assertIsNone(finished["delivery"])
+        self.change("goal-complete", goal_id="fixture-goal", evidence="Synthetic recorded withdrawal closure")
+        self.assertEqual(self.data["state"]["history"][-1]["outcome"], "withdrawn")
+        self.assertIsNone(self.change("advance")["delivery"])
 
     def test_guided_review_starts_and_resumes_without_goal(self):
         self.init(entry="guided", goal=None)
@@ -60,6 +167,7 @@ class Ledger(unittest.TestCase):
             request = {
                 "coordinator": {**before["coordinator"], "session": session},
                 "confirmation": "synthetic authorization",
+                "goal_fallback": before["goal_fallback"],
             }
             if session == "fixture-main":
                 with self.assertRaisesRegex(state.Rejected, "new coordinator session"):
@@ -79,7 +187,8 @@ class Ledger(unittest.TestCase):
     def test_standalone_verification_from_refactor_without_goal(self):
         self.init(entry="refactor", goal=None, reason="synthetic refactor")
         self.change("start", abandon_evidence="synthetic confirmation", entry="verify",
-                    coordinator=self.data["state"]["coordinator"], tool_release="fixture-release")
+                    coordinator=self.data["state"]["coordinator"], tool_release="fixture-release", scope=self.scope(),
+                    goal_fallback={"reason": "declined", "evidence": "Synthetic user declined a Goal."})
         self.assertIsNone(self.data["state"]["goal"])
         self.change("advance")
         self.action(role="reviewer")
@@ -131,12 +240,13 @@ class Ledger(unittest.TestCase):
         before = self.data["state"]
         request = {
             "goal": {"id": "new-goal", "evidence": "synthetic active Goal"},
+            "previous_goal_end": {"id": before["goal"]["id"], "evidence": "Synthetic host ended the old Goal."},
             "coordinator": {"session": "new-main", "model": "gpt-6.2-sol", "effort": "medium",
                             "evidence": "synthetic host metadata"},
             "confirmation": "synthetic user authorization",
         }
-        with self.assertRaisesRegex(state.Rejected, "Goal-bound"):
-            self.change("takeover", **{**request, "goal": None})
+        with self.assertRaisesRegex(state.Rejected, "closure of the previous Goal"):
+            self.change("takeover", **{**request, "previous_goal_end": None})
         after = self.change("takeover", **request)
         self.assertEqual(after["goal"], request["goal"])
         self.assertEqual(after["coordinator"], request["coordinator"])
@@ -333,7 +443,7 @@ class Ledger(unittest.TestCase):
         return output
 
     def proposal(self, folder):
-        snapshot, _ = state.manuscript.parse(folder / "main.tex")
+        snapshot, _ = state.parse_script(folder / "main.tex", self.data["state"])
         return {"candidate": str(folder.relative_to(self.task)), "candidate_digest": snapshot["snapshot_digest"]}
 
     def work_on_proof(self, staged):
@@ -346,7 +456,7 @@ class Ledger(unittest.TestCase):
         self.assertEqual([item["component"] for item in self.actions()], ["setting", "main"])
         self.assertEqual(self.evaluate(), "route")
         self.result(self.action(role="simplification"), "no-simplification")
-        approved = self.change("advance")
+        approved = self.finish_and_open_delivery()
         product = approved["delivery"]
         self.assertEqual(set(product["products"]), {"game", "paper"})
         certificate = self.task / product["approval_path"]
@@ -431,9 +541,12 @@ class Ledger(unittest.TestCase):
             self.change("deliverable", kind="paper", snapshot_digest=product["snapshot_digest"], status="delivered",
                         evidence="fixture paper handoff")
         self.assertEqual(self.data["state"]["phase"], "dispatch")
+        self.assertIsNone(self.data["state"]["goal"])
+        self.assertIn("earlier-verification", [row["kind"] for row in self.data["state"]["history"]])
+        self.change("track-goal", goal={"id": "revalidation-goal", "evidence": "Synthetic new Goal"})
         self.assertEqual(self.evaluate(), "route")
         self.result(self.action(role="simplification"), "no-simplification")
-        replacement = self.change("advance")["delivery"]
+        replacement = self.finish_and_open_delivery()["delivery"]
         self.assertEqual(set(replacement["products"]), {"game"})
         self.assertEqual(self.data["state"]["independent_paper"]["products"]["paper"]["status"], "delivered")
         self.change("deliverable", kind="game", snapshot_digest=replacement["snapshot_digest"], status="checked",
@@ -722,7 +835,7 @@ class Ledger(unittest.TestCase):
                          {("main", "expression"), ("lower-bound", "expression")})
         self.assertEqual(self.evaluate(), "route")
         self.result(self.action(role="simplification"), "no-simplification")
-        self.assertEqual(self.data["state"]["phase"], "complete")
+        self.assertEqual(self.change("advance")["phase"], "complete")
 
     def test_theorem_gate_uses_exact_source_and_keeps_later_evidence_out_of_citations(self):
         self.init(kind="public")
@@ -793,7 +906,7 @@ class Ledger(unittest.TestCase):
         self.assertEqual(self.action(component="setting")["gate"], "reuse")
 
     def test_upgrade_of_legacy_delivery_runs_only_the_new_gate_and_retains_old_approval(self):
-        self.init("guided", "public")
+        self.init("guided", "public", legacy=True)
         reference = self.reference()
         original_gates = {typ: tuple(gate for gate in plan if gate != state.EXTERNAL_THEOREM_GATE)
                           for typ, plan in state.GATES.items()}
@@ -986,8 +1099,7 @@ class Ledger(unittest.TestCase):
                 ("setting", "sources"): [self.source_row(reference, "Unrelated theorem")]}
         self.assertEqual(self.evaluate(uses), "route")
         self.result(self.action(role="public_route"), "pass")
-        self.change("advance")
-        earlier = self.data["state"]
+        earlier = self.finish_and_open_delivery()
         delivery = earlier["delivery"]
         approval = self.task / delivery["approval_path"]
         issue = {**self.theorem(reference), "kind": "counterexample",
@@ -1035,7 +1147,7 @@ class Ledger(unittest.TestCase):
         self.assertGreater(self.data["state"]["round"]["id"], old_round["id"])
         self.assertTrue(all(a["tool_release"] == "local-hotfix-fixture" for a in self.actions()))
 
-    def test_missing_pdf_stops_at_fixer_and_keeps_completed_peers_on_replacement(self):
+    def test_missing_required_pdf_keeps_completed_peers_and_waits_for_a_review_verdict(self):
         self.init(kind="public")
         self.change("advance")
         self.pass_component("setting")
@@ -1057,71 +1169,65 @@ class Ledger(unittest.TestCase):
                     status="unavailable", evidence="fixture user confirmed inaccessible primary PDF")
         with self.assertRaisesRegex(state.Rejected, "resolve the source wait first"):
             self.result(self.action(component="main"), "pass")
-        batch = self.action(role="batcher")
-        self.assertEqual(batch["issues"], {})
-        self.result(batch, "complete", issue_ids=list(batch["issues"]))
-        fixer = self.action(role="fixer")
-        self.assertEqual(self.data["state"]["phase"], "fix")
-        self.assertEqual(fixer["waiting"], {"kind": "reviewer-sources", "tokens": [waiting["token"]]})
-        with self.assertRaisesRegex(state.Rejected, "bound or waiting"):
-            self.bind(fixer)
         self.change("advance")
-        self.assertEqual(self.action(role="fixer")["token"], fixer["token"])
+        self.assertEqual(self.data["state"]["phase"], "review")
         self.assertEqual(self.action(component="main")["token"], waiting["token"])
+        self.assertFalse(self.actions(role="batcher"))
+        self.assertFalse(self.actions(role="fixer"))
         self.assertEqual(self.data["state"]["counters"]["rounds"], 0)
         self.assertFalse(self.actions(component="setting"))
+        self.change("source-resolve", token=waiting["token"], snapshot_digest=waiting["snapshot_digest"],
+                    status="unavailable", user_confirmation="User cannot provide this PDF",
+                    evidence="fixture confirmation")
+        with self.assertRaisesRegex(state.Rejected, "missing indispensable evidence as nonpass"):
+            self.result(self.action(component="main"), "pass")
+        self.result(self.action(component="main"), "nonpass", issue="Cannot verify the application", location="Proof application")
+        self.assertEqual(list(self.action(role="batcher")["issues"]), [waiting["token"]])
 
-    def test_reviewer_source_arrival_reopens_parked_fixer_then_reuses_existing_batch(self):
+    def test_optional_pdf_waiver_finishes_review_before_one_handoff(self):
         self.init(kind="public")
         self.change("advance")
-        self.result(self.action(component="setting"), "nonpass", issue="Synthetic scope defect", location="Setting")
         for _ in range(3):
             self.result(self.action(component="main"), "pass")
         self.result(self.action(component="main"), "waiting-source", required=False, source="study", location="Optional reuse")
         waiting = self.action(component="main")
-        batch = self.action(role="batcher")
-        issue_ids = list(batch["issues"])
-        self.result(batch, "complete", issue_ids=issue_ids)
-        fixer = self.action(role="fixer")
-        with self.assertRaisesRegex(state.Rejected, "own token"):
-            self.change("source-resolve", token=fixer["token"], snapshot_digest=fixer["snapshot_digest"],
-                        status="waived", evidence="synthetic waiver")
+        setting = self.action(component="setting")
+        self.result(setting, "nonpass", issue="Synthetic scope defect", location="Setting")
+        self.assertFalse(self.actions(role="batcher"))
+        self.assertFalse(self.actions(role="fixer"))
+        self.assertIn(setting["token"], self.data["state"]["round"]["issues"])
         self.change("source-resolve", token=waiting["token"], snapshot_digest=waiting["snapshot_digest"],
                     status="waived", evidence="synthetic user intentionally waived optional reuse")
         self.assertEqual(self.data["state"]["phase"], "review")
-        self.assertFalse(self.actions(role="fixer"))
         self.pass_component("main")
-        self.assertFalse(self.actions(role="batcher"))
+        batch = self.action(role="batcher")
+        self.result(batch, "complete", issue_ids=[setting["token"]])
         self.assertIsNone(self.action(role="fixer")["waiting"])
-        self.assertEqual(self.action(role="fixer")["order"], issue_ids)
+        self.assertEqual(self.action(role="fixer")["order"], [setting["token"]])
 
-    def test_batch_groups_preserve_accepted_evidence_order_and_source_waits(self):
+    def test_batch_groups_preserve_accepted_evidence_and_complete_order(self):
         self.init(kind="public")
         self.change("advance")
         setting = self.action(component="setting")
         self.result(setting, "nonpass", issue="Synthetic scope defect", location="Setting")
-        for _ in range(3):
-            self.result(self.action(component="main"), "pass")
-        self.result(self.action(component="main"), "waiting-source", required=True,
-                    source="study", location="Missing theorem")
+        self.pass_component("main")
         batch = self.bind(self.action(role="batcher"))
         issue_id = setting["token"]
         original = {"id": issue_id, **batch["issues"][issue_id]}
         group = {"relationship": "Clarify the scope of the setting.",
                  "issue_ids": [issue_id], "findings": [original]}
-        waits = batch["pending_source_tokens"]
-        self.assertEqual(len(waits), 1)
+        self.assertEqual(batch["pending_source_tokens"], [])
         with self.assertRaisesRegex(state.Rejected, "changed accepted finding evidence"):
             self.result(batch, "complete", issue_ids=[issue_id],
                         groups=[{**group, "findings": [{**original, "location": "Changed"}]}])
         with self.assertRaisesRegex(state.Rejected, "match the complete issue order"):
             self.result(batch, "complete", issue_ids=[issue_id], groups=[group, group])
         with self.assertRaisesRegex(state.Rejected, "preserve pending source tokens"):
-            self.result(batch, "complete", issue_ids=[issue_id], groups=[group], pending_source_tokens=[])
-        self.result(batch, "complete", issue_ids=[issue_id], groups=[group], pending_source_tokens=waits)
+            self.result(batch, "complete", issue_ids=[issue_id], groups=[group], pending_source_tokens=["invented"])
+        self.result(batch, "complete", issue_ids=[issue_id], groups=[group], pending_source_tokens=[])
         fixer = self.action(role="fixer")
         self.assertEqual(fixer["issues"], batch["issues"])
-        self.assertEqual(fixer["waiting"]["tokens"], waits)
+        self.assertIsNone(fixer["waiting"])
 
     def test_waiting_fixer_progress_cannot_modify_round(self):
         self.init()
@@ -1149,8 +1255,8 @@ class Ledger(unittest.TestCase):
                     source="needed-study", source_version="unknown", location="Required interface")
         waiting = self.action(component="main")
         self.assertIsNone(waiting["waiting"]["source_version"])
-        self.result(self.action(role="batcher"), "complete", issue_ids=[])
-        self.assertEqual(self.data["state"]["phase"], "fix")
+        self.assertFalse(self.actions(role="batcher"))
+        self.assertEqual(self.data["state"]["phase"], "review")
 
         # Recreate a wait persisted by an earlier version of the runtime.
         ledger_path = self.task / "state.json"
@@ -1227,8 +1333,8 @@ class Ledger(unittest.TestCase):
         self.result(self.action(component="main"), "waiting-source", required=True,
                     source="needed-study", source_version="journal", location="Required interface")
         waiting = self.action(component="main")
-        self.result(self.action(role="batcher"), "complete", issue_ids=[])
-        self.assertEqual(self.data["state"]["phase"], "fix")
+        self.assertFalse(self.actions(role="batcher"))
+        self.assertEqual(self.data["state"]["phase"], "review")
         chosen = {"complete": False, "public_date": "2022-01-01", "work_key": "needed-study",
                   "id": "needed-study-author", "version": "author-v1", "sha256": "1" * 64}
         approval = {"version": "author-v1", "user_confirmation": "Synthetic user chose author-v1."}
@@ -1283,7 +1389,7 @@ class Ledger(unittest.TestCase):
             self.change("result", token=first["token"], snapshot_digest=first["snapshot_digest"],
                         session=first["identity"]["session"], verdict="pass", evidence="stale fixture")
         self.result(latest, "pass")
-        self.assertEqual(self.data["state"]["phase"], "complete")
+        self.assertEqual(self.change("advance")["phase"], "complete")
 
     def test_private_simplification_failure_rolls_back_and_retains_round_counts(self):
         self.init()
@@ -1345,7 +1451,7 @@ class Ledger(unittest.TestCase):
         live_proof = self.task / "components" / "main-proof.tex"
         old = live_proof.read_text()
 
-        def concurrent_edit(source):
+        def concurrent_edit(source, *, target_ids):
             self.assertEqual(source, candidate)
             live_proof.write_text(old + "\nUser edit during compile.\n")
             return {"navigation_numbers": {}}
@@ -1362,7 +1468,7 @@ class Ledger(unittest.TestCase):
         self.init("guided", "public")
         self.assertEqual(self.evaluate(), "route")
         self.result(self.action(role="public_route"), "pass")
-        approval = self.change("advance")["delivery"]
+        approval = self.finish_and_open_delivery()["delivery"]
         self.assertEqual(set(approval["products"]), {"game", "referee"})
         self.assertTrue(approval["approval"]["referee_comparison"])
         self.assertEqual(approval["approval"]["report_findings"], [])

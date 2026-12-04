@@ -484,6 +484,8 @@ def review_packet(task, token, status, *, parsed=None):
     require(not status["pending_write"], "candidate write interrupted; run recover")
     action = next((item for item in status["actions"] if item["token"] == token), None)
     require(action is not None, "no current assignment matches this review token")
+    if parsed is None:
+        parsed = state.parse_script(task / "main.tex", status["state"])
     cutoff = status["state"]["target"].get("cutoff")
     theorem_sources = []
     if action.get("gate") == manuscript.EXTERNAL_THEOREM_GATE:
@@ -527,7 +529,7 @@ def prepare_batch(task, tokens):
     require(len(tokens) == len(set(tokens)), "Reviewer tokens must be distinct")
     task = intake.resolve_task_path(task)
     status = state.transact(task, {"op": "status"})
-    parsed = manuscript.parse(task / "main.tex")
+    parsed = state.parse_script(task / "main.tex", status["state"])
     actions = [review_packet(task, token, status, parsed=parsed) for token in tokens]
     return [prepare_action(task, status["state"]["revision"], action, packet) for action, packet in actions]
 
@@ -558,7 +560,7 @@ def accept_receipts(task, receipts):
     require(isinstance(receipts, list) and receipts, "provide a nonempty list of Reviewer receipts")
     task = intake.resolve_task_path(task)
     status = state.transact(task, {"op": "status"})
-    parsed = manuscript.parse(task / "main.tex")
+    parsed = state.parse_script(task / "main.tex", status["state"])
     results = []
     for row in receipts:
         require(isinstance(row, dict), "each batch entry needs the exact receipt and its observed host session")

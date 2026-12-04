@@ -259,13 +259,17 @@ def verified_numbers(main, files, full):
         return numbers
 
 
-def source_references(files, source_bindings=None, references_dir=None, cutoff=None, *, require_transcripts=False):
+def source_references(files, source_bindings=None, references_dir=None, cutoff=None, *,
+                      require_transcripts=False, reference_pages=None):
     """Resolve cited keys through explicit source bindings; never search by title."""
     text = '\n'.join(manuscript.uncomment(data.decode()) for name, data in files.items()
                      if Path(name).suffix in ('.tex', '.bib'))
     keys = set()
     for match in re.finditer(r'\\cite[A-Za-z]*\*?\s*(?:\[[^\]]*\]\s*){0,2}\{([^{}]+)\}', text):
         keys.update(key.strip() for key in match[1].split(',') if key.strip())
+    plans = {} if reference_pages is None else reference_pages
+    if not isinstance(plans, dict) or plans.keys() - keys:
+        raise Rejected('Reference page plans must name citations in the verified game script.')
     if not keys:
         return [], {}
     paths = [Path(source_bindings).resolve()] if source_bindings else []
@@ -338,12 +342,16 @@ def source_references(files, source_bindings=None, references_dir=None, cutoff=N
             locations=locations, source_url=reference_url(record))
         if require_transcripts:
             try:
-                transcript, payload = reference_ocr.read_transcript(source, pages, digest)
+                cited = sorted({page for location in locations for page in location['physical_pages']})
+                context, link_only, selected = reference_ocr.export_pages(pages, cited, plans.get(key))
+                reference['page_plan'] = dict(context_pages=context, link_only_pages=link_only)
+                if selected:
+                    transcript, payload = reference_ocr.read_transcript(source, pages, digest, selected)
+                    markdown = 'references/' + key + '.md'
+                    reference['transcript'] = dict(transcript, file=markdown)
+                    bundled[markdown] = payload
             except (ValueError, OSError) as exc:
                 raise Rejected(f'Reference {key}: {exc}') from exc
-            markdown = 'references/' + key + '.md'
-            reference['transcript'] = dict(transcript, file=markdown)
-            bundled[markdown] = payload
         references.append(reference)
         bundled[file] = data
     return references, bundled
@@ -501,12 +509,13 @@ def set_tree_parents(levels, components):
 
 def make_game(main, approval=None, source_bindings=None, references_dir=None,
               verify_numbering=True, translation=None, model=TUTOR_MODEL, reasoning=TUTOR_REASONING, *,
-              require_transcripts=False):
+              require_transcripts=False, reference_pages=None):
     clean, full, checkpoint, state_bytes, record = eligibility(main, approval)
     main = Path(main).resolve()
     files = resource_closure(main, full)
     references, reference_files = source_references(files, source_bindings, references_dir, record['cutoff'],
-                                                    require_transcripts=require_transcripts)
+                                                    require_transcripts=require_transcripts,
+                                                    reference_pages=reference_pages)
     byid = {c['id']: c for c in full['components']}
     levels = []
     for c in full['components']:
@@ -542,9 +551,11 @@ def make_game(main, approval=None, source_bindings=None, references_dir=None,
     if resource_closure(main, full) != files:
         raise Rejected('Manuscript resources changed during generation.')
     if source_references(files, source_bindings, references_dir, record['cutoff'],
-                         require_transcripts=require_transcripts) != (references, reference_files):
+                         require_transcripts=require_transcripts,
+                         reference_pages=reference_pages) != (references, reference_files):
         raise Rejected('Cited PDF or Markdown bindings or bytes changed during generation.')
     reference_texts = {ref['key']: ref.pop('transcript') for ref in references if 'transcript' in ref}
+    page_plans = {ref['key']: ref.pop('page_plan') for ref in references if 'page_plan' in ref}
     source_hashes = {'snapshot/' + p: sha(data) for p, data in files.items()}
     hashes = dict(source_hashes)
     chinese = None
@@ -586,6 +597,8 @@ def make_game(main, approval=None, source_bindings=None, references_dir=None,
         game['chinese'] = chinese
     if reference_texts:
         game['reference_texts'] = reference_texts
+    if require_transcripts:
+        game['reference_page_plans'] = page_plans
     return game, files, reference_files
 
 
@@ -720,7 +733,7 @@ def export_pages(output, game, content, script, verify_delivery, alignment=None)
 
 
 def export(main, output, approval=None, source_bindings=None, references_dir=None, translation=None,
-           model=TUTOR_MODEL, reasoning=TUTOR_REASONING, *, paper=None):
+           model=TUTOR_MODEL, reasoning=TUTOR_REASONING, *, paper=None, reference_pages=None):
     if sys.platform != 'darwin':
         raise Rejected('Proof2Game generation is supported on macOS.')
     if model != TUTOR_MODEL:
@@ -735,7 +748,8 @@ def export(main, output, approval=None, source_bindings=None, references_dir=Non
     _, _, _, _, record = eligibility(main, approval)
     attribution = paper_metadata(record, paper)
     game, files, reference_files = make_game(main, approval, source_bindings, references_dir,
-        translation=translation, model=model, reasoning=reasoning, require_transcripts=True)
+        translation=translation, model=model, reasoning=reasoning, require_transcripts=True,
+        reference_pages=reference_pages)
     reference_texts = {ref['file']: reference_files[ref['file']] for ref in game.get('reference_texts', {}).values()}
     if attribution is not None:
         game['paper'] = attribution
@@ -775,6 +789,8 @@ def main():
     p.add_argument('--approval', help='Delivery certificate (default: approval.json beside the verified script).')
     p.add_argument('--references', help='The project references/ directory.')
     p.add_argument('--source-bindings', help='JSON records for the exact selected citation versions and page locations.')
+    p.add_argument('--reference-pages', type=Path,
+                   help='A JSON object of citation keys with added context or link-only physical pages.')
     p.add_argument('--tutor-model', default=TUTOR_MODEL, help='The player tutor model.')
     p.add_argument('--tutor-reasoning', default=TUTOR_REASONING, choices=('low', 'medium', 'high', 'xhigh', 'max', 'ultra'))
     p.add_argument('--translation', help='Complete Chinese translation JSON from the mathematics translator.')
@@ -804,7 +820,9 @@ def main():
             result = export(args.main, args.output, args.approval, args.source_bindings,
                             args.references, translation, args.tutor_model, args.tutor_reasoning,
                             paper=json.loads(Path(args.paper_metadata).read_text(encoding='utf-8'))
-                            if args.paper_metadata else None)
+                            if args.paper_metadata else None,
+                            reference_pages=json.loads(args.reference_pages.read_text(encoding='utf-8'))
+                            if args.reference_pages else None)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (Rejected, manuscript.Invalid, OSError, ValueError) as exc:
         print(json.dumps(dict(ok=False, error=str(exc)), ensure_ascii=False))

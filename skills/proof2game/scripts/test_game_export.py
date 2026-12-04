@@ -168,14 +168,15 @@ class GameExportTests(unittest.TestCase):
 
         article = self.root / 'reference.tex'
         article.write_text(
-            r'\documentclass{article}\begin{document}First page.\newpage Lemma 1.\end{document}' + '\n'
+            r'\documentclass{article}\begin{document}First page.\newpage Lemma 1.'
+            r'\newpage Unrelated page.\end{document}' + '\n'
         )
         subprocess.run(['pdflatex', '-no-shell-escape', '-halt-on-error', 'reference.tex'],
                        cwd=self.root, input=b'', capture_output=True, timeout=30, check=True)
         original = self.root / 'reference.pdf'
         good_source = {
             'citation_key': 'fixture', 'id': 'reference', 'pdf_path': original.name,
-            'sha256': game.sha(original.read_bytes()), 'page_count': 2,
+            'sha256': game.sha(original.read_bytes()), 'page_count': 3,
             'authors': ['Ada Example'], 'title': 'A synthetic note', 'version': 'v1', 'edition': 'preprint',
             'public_date': '2026-02', 'cited_locations_physical_pages': {'Lemma 1': [2]},
             'record_url': 'https://example.test/synthetic-note',
@@ -202,19 +203,20 @@ class GameExportTests(unittest.TestCase):
                      sha256=record['original_sha256'])
         bindings.write_text(json.dumps({'sources': [dict(good_source, doi='10.1234/abc'),
                                                       dict(good_source, citation_key='uncited')]}))
-        with self.assertRaisesRegex(game.Rejected, 'Missing Terra reference transcription'):
+        with self.assertRaisesRegex(game.Rejected, 'Missing checked reference transcription.*2'):
             game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
         source_record = self.root / 'source.json'
         source_record.write_text(json.dumps(good_source))
         draft = self.root / 'draft.md'
         draft.write_text('<!-- page: 1 -->\nFirst page.\n')
-        with self.assertRaisesRegex(ValueError, 'every physical PDF page'):
+        with self.assertRaisesRegex(ValueError, 'each checked physical PDF page'):
             game.reference_ocr.bind_transcript(source_record, draft)
         draft.write_text('<!-- page: 1 -->\nFirst page.\n<!-- page: 2 -->\n<!-- draft page -->\nLemma 1.\n')
         with self.assertRaisesRegex(ValueError, 'Finish the draft'):
             game.reference_ocr.bind_transcript(source_record, draft)
-        draft.write_text('<!-- page: 1 -->\nFirst page.\n\n<!-- page: 2 -->\n**Lemma 1.** The synthetic conclusion follows.\n')
-        transcript, transcript_record = game.reference_ocr.bind_transcript(source_record, draft)
+        draft.write_text('<!-- page: 1 -->\nFirst page.\n\n<!-- page: 2 -->\n**Lemma 1.** The synthetic conclusion follows.\n'
+                         '\n<!-- page: 3 -->\nUnrelated page.\n')
+        transcript, _ = game.reference_ocr.bind_transcript(source_record, draft)
         transcript.write_bytes(draft.read_bytes() + b'Modified.')
         with self.assertRaisesRegex(game.Rejected, 'binding differs'):
             game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
@@ -231,10 +233,12 @@ class GameExportTests(unittest.TestCase):
         self.assertEqual(public_game['references'][0]['source_url'], 'https://doi.org/10.1234/abc')
         self.assertEqual(game.reference_url(good_source), good_source['record_url'])
         self.assertEqual(public_game['references'][0]['locations'][0]['page'], 2)
-        self.assertEqual(public_game['reference_texts'], {
-            'fixture': dict(transcript_record, file='references/fixture.md')
-        })
-        self.assertEqual((site / 'references/fixture.md').read_bytes(), draft.read_bytes())
+        packaged = (site / 'references/fixture.md').read_bytes()
+        self.assertIn(b'<!-- page: 2 -->', packaged)
+        self.assertNotIn(b'First page.', packaged)
+        self.assertNotIn(b'Unrelated page.', packaged)
+        self.assertEqual(public_game['reference_texts'], {'fixture': dict(
+            game.reference_ocr.metadata(packaged, 3, good_source['sha256'], [2]), file='references/fixture.md')})
         self.assertFalse((site / 'references/uncited.md').exists())
         self.assertFalse(any(site.rglob('*.pdf')))
         self.assertFalse((site / 'sources.json').exists())
@@ -257,6 +261,33 @@ class GameExportTests(unittest.TestCase):
             data = (site / name).read_bytes()
             self.assertEqual(entry, {'size': len(data), 'sha256': game.sha(data)})
         self.assertEqual(verify_game_artifact(site, self.approval.resolve(), record), page_result['artifact_sha256'])
+
+        excerpt = self.root / 'excerpt.md'
+        excerpt.write_bytes(b'<!-- page: 1 -->\nContext checked from the image.\n')
+        cached, _ = game.reference_ocr.bind_transcript(source_record, excerpt, [1])
+        self.assertEqual(transcript.read_bytes(), draft.read_bytes())
+        self.assertNotEqual(cached, transcript)
+        restricted = self.root / 'restricted-site'
+        plan = {'fixture': {'context_pages': [1], 'link_only_pages': [2]}}
+        restricted_result = game.export(self.main, restricted, source_bindings=bindings, translation=translation,
+                                        paper=paper, reference_pages=plan)
+        restricted_game = json.loads((restricted / 'game.json').read_bytes())
+        self.assertEqual(restricted_game['id'], public_game['id'])
+        self.assertEqual(restricted_game['reference_page_plans'], plan)
+        self.assertEqual(restricted_game['reference_texts']['fixture']['physical_pages'], [1])
+        self.assertNotIn(b'Lemma 1', (restricted / 'references/fixture.md').read_bytes())
+        self.assertEqual(verify_game_artifact(restricted, self.approval.resolve(), record),
+                         restricted_result['artifact_sha256'])
+
+        link_only = self.root / 'link-only'
+        link_result = game.export(self.main, link_only, source_bindings=bindings, translation=translation, paper=paper,
+                                  reference_pages={'fixture': {'link_only_pages': [2]}})
+        link_game = json.loads((link_only / 'game.json').read_bytes())
+        self.assertNotIn('reference_texts', link_game)
+        self.assertFalse((link_only / 'references').exists())
+        self.assertEqual(link_game['references'][0]['locations'][0]['page'], 2)
+        self.assertEqual(link_game['references'][0]['source_url'], 'https://doi.org/10.1234/abc')
+        self.assertEqual(verify_game_artifact(link_only, self.approval.resolve(), record), link_result['artifact_sha256'])
 
         if os.environ.get('PROOF2GAME_CHECK_BROWSERS') == '1':
             subprocess.run(['node', Path(__file__).with_name('check_export_in_browsers.js'), site],

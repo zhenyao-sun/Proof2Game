@@ -50,19 +50,18 @@ async function check(type, device) {
 
     await page.goto(base.href);
     await expect($('.level-node').first()).toBeVisible();
-    await open();
-    await expect(rows).toHaveCount(1);
-    assert.equal(turns.length,0);
-    await $('#reader-back').click();
     await $('#map-settings-toggle').click();
     await expect($('#map-settings')).toBeVisible();
-    await $('#connection-check').click();
+    await open();
+    await expect(rows).toHaveCount(1);
+    await expect($('#ai-dialog')).not.toBeVisible();
+    await ask(0,'Explain this sentence.');
+    await expect($('#ai-dialog')).toBeVisible();
+    assert.equal(turns.length,0);
     await $('#deepseek-key').fill('synthetic-browser-key');
     await $('#ai-dialog').getByRole('button',{name:'Verify',exact:true}).click();
     await page.waitForFunction(()=>window.proof2gameBrowser.connection().authenticated);
-    await $('#close-ai').click();
-    await open();
-    await ask(0,'Explain this sentence.');
+    await expect($('#ai-dialog')).not.toBeVisible();
     await expect($('.reader-message:not(.reader-message-user)')).toHaveCount(1);
     await page.reload();
     await expect(rows).toHaveCount(1);

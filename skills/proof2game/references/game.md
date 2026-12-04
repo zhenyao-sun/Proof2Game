@@ -1,7 +1,6 @@
 # Game delivery
 
-This is an internal step of guided startup. Use the immutable filtered delivery
-directory that passed math and route review. Its approval.json must match the
+Start this step for an explicitly requested game. Use the immutable filtered delivery directory that passed math and route review, after closing any verification Goal. Its approval.json must match the
 game script and record closed proof obligations. Game production can run
 alongside the applicable writing work and deliver independently. If game or
 public referee work identifies a substantive flaw in the English snapshot,
@@ -38,9 +37,11 @@ snapshot. Correct a translation-only defect in the game translation.
    original target paper as that exact version before verifying a citation to
    it. Record the verified DOI of the selected edition when available. Use a
    stable official HTTPS record for an exact version without a DOI.
-4. Prepare [the reference transcriptions](#transcribe-the-reference-pdfs) for
-   all cited versions before export. Reuse an existing checked transcript
-   when the exact PDF and Markdown still match its binding.
+4. Prepare [the selected reference pages](#transcribe-selected-reference-pages).
+   The exporter starts from the physical pages in the citation bindings.
+   Use `--reference-pages FILE` to add essential context pages and omit pages
+   that can only be linked for the intended audience. Reuse checked excerpts
+   bound to the same original PDF.
 5. For a public paper, create a paper metadata JSON object with `title`,
    `authors` (a list), `version`, and `sha256` (the preserved original PDF or
    manuscript hash in its target record). Read the title and author credit
@@ -56,31 +57,32 @@ snapshot. Correct a translation-only defect in the game translation.
    when there are no external citations. The browser uses
    `deepseek-flash` for sentence-anchored conversations.
 
-## Transcribe the reference PDFs
+## Transcribe selected reference pages
 
-Give a `gpt-6.1-terra / high` worker the exact local PDF and its cited
-locations. Divide long PDFs into physical page ranges when needed. Have the
-worker render every physical page and read each page image to transcribe it.
-Count a page only after Terra has seen and transcribed it. Check the cited
-equations, statements and their assumptions in the PDF. Preserve the original wording,
-headings, reading order, mathematical notation, numbering, footnotes and
-figure captions. Put `<!-- page: 1 -->`, `<!-- page: 2 -->` and so on on their
-own lines before every physical page. Use `<!-- blank page -->` for an actual
-blank page, `[unclear]` for irrecoverable text and `<!-- draft page -->` for a
-page awaiting transcription or review. Package the checked image transcriptions.
+For each citation key, take its verified physical citation pages and add
+only the context needed to understand the invoked material. Have a
+`gpt-6.1-terra / high` worker view the actual rendered images for those pages.
+Preserve their wording, reading order, formulas, numbering, assumptions and
+necessary captions. Use one `<!-- page: N -->` line per selected physical
+page in increasing order. Mark truly blank pages with `<!-- blank page -->`
+and unreadable passages with `[unclear]`. Bind only completed, checked pages.
 
-Once the transcript is checked, install it beside the original and bind its
-bytes to the PDF. For the usual `original.pdf`, the command writes
-`original.md` and `original.ocr.json`.
+For example, if the script cites page 5 and needs context from page 4, select
+pages 4 and 5. If page 5 can only be linked for the confirmed audience, the
+export plan `{"cited-key":{"context_pages":[4],"link_only_pages":[5]}}`
+keeps page 4 and retains the original citation and page-5 locator.
 
 ```sh
-python3 "$SKILL/scripts/reference_ocr.py" "$REFERENCE/source.json" "$WORK/checked.md"
+python3 "$SKILL/scripts/reference_ocr.py" "$REFERENCE/source.json" "$WORK/checked.md" --pages 4
 ```
 
-The exporter puts each transcript at `references/<citation-key>.md` in the
-game. The manifest verifies the file's bytes. Each relevant excerpt retains the cited edition and physical page. The browser
-chooses excerpts from the selected sentence and the player's question. The
-bibliography provides links and locators.
+This stores checked excerpts beside the original in `original.excerpts.md`
+with an exact PDF and Markdown binding. Existing checked full-PDF transcripts
+can supply those same selected pages. The exporter writes only the selected
+Markdown under `references/<citation-key>.md`. An entirely link-only source
+keeps its version, page locators and source URL without a Markdown file.
+The browser hands relevant excerpts to the tutor with their actual physical
+page numbers and tells the tutor when original evidence is insufficient.
 
 ## Check delivery locally
 
@@ -100,19 +102,23 @@ new user message carries the newly selected sentence. Test a failed request
 and retry, Chinese IME composition, and returning to the original card. Test
 source questions against the exact edition and page.
 
-Use a real DeepSeek key in the browser to verify the connection and ask a
-question. Confirm that reading opens without a key, that requests go directly
-to DeepSeek and that the key stays out of site files and saves. Run
+Check that reading opens without a key and that provider requests go directly
+to DeepSeek. Run the browser and simulated conversation tests on the exported
+website. With an available DeepSeek key, verify the connection, ask a real
+question and check reload. The optional
 `node skills/proof2game/scripts/check_live_tutor.js "$OUTPUT/game-site"`
-with a local `DEEPSEEK_API_KEY` for the opt-in provider check. Record which
-results used real traffic, browser emulation or a physical device.
+uses a local `DEEPSEEK_API_KEY`. If no workable key is available, deliver after
+the browser and simulated conversation checks pass, and state that real
+DeepSeek replies were not tested. Record which checks used simulation, real
+provider traffic or physical devices.
 
 ## Publish the website
 
-After local acceptance, register the website directory and the exporter’s `artifact_sha256` with the delivery ledger and deliver it to the author. The author chooses whether and when to deploy. With authorization for a specific game, publish only the game website and share its HTTPS URL ending in a slash. Each site belongs to one original version and approved snapshot.
-
-Include the checked Markdown transcriptions for the authorized audience.
-Confirm the reference text may be shared with that audience before
-publication. Keep the reference PDFs, source bindings, approvals, review
-records, original uploads and player saves outside the site. Link to the DOI
-of the cited edition or its official HTTPS record with verified locators.
+After local acceptance, register the site and its `artifact_sha256` with the
+delivery ledger and give the website to the author. For each requested
+publication, confirm the hosting platform and audience with the author.
+Check the selected citation pages for that audience. Publish the approved
+site and share its HTTPS address. Include only the approved reference
+excerpts. Keep links, versions and exact page locators for omitted pages
+and proceed with publication. Preserve the original PDFs, private evidence
+and player data in their respective locations.

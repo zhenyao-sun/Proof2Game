@@ -313,6 +313,35 @@ test('branch continuation and rewrite receive the exact cited page, never unchec
   assert.equal(f.calls.length,calls);
 });
 
+test('the sentence tutor gets selected physical pages and flags link-only evidence',async()=>{
+  const {referencePages}=await import('../assets/game-runtime/reference-evidence.mjs');
+  const {dialogueMessages}=await import('../assets/game-runtime/reader-chat.mjs');
+  const quote=String.raw`Use \cite{SyntheticRef}*{Lemma 1}.`;
+  const level={id:'claim',title:'A claim',component_tex:quote};
+  const version='v2';
+  const fixture={levels:[level],reading:{claim:[{en:[0,quote.length]}]},
+    references:[{key:'SyntheticRef',version,pages:9,default_page:7,
+      locations:[{label:'Lemma 1',physical_pages:[7]},{label:'Lemma 2',physical_pages:[9]}]}],
+    reference_page_plans:{SyntheticRef:{context_pages:[],link_only_pages:[9]}}};
+  const file='references/SyntheticRef.md';
+  const content=new TextEncoder().encode('<!-- page: 7 -->\n**Lemma 1.** The available proof.');
+  const sha=Buffer.from(await crypto.subtle.digest('SHA-256',content)).toString('hex');
+  fixture.reference_texts={SyntheticRef:{schema:2,method:'visual-page-images',model:'gpt-6.1-terra',
+    reasoning_effort:'high',pages:9,pdf_sha256:'a'.repeat(64),sha256:sha,physical_pages:[7],file}};
+  const manifest={files:{[file]:{sha256:sha,size:content.length}}};
+  const pages=referencePages(fixture,manifest,{[file]:content});
+  const ask=question=>JSON.parse(dialogueMessages(fixture,level,[{sentence:0,question}],pages)[0].content);
+  const available=ask('Explain Lemma 1 in SyntheticRef.');
+  assert.equal(available.reference_excerpts[0].page,7);
+  assert.equal(available.reference_excerpts[0].version,version);
+  assert.equal(available.reference_limit,undefined);
+  const omitted=ask('What does SyntheticRef say on page 9?');
+  assert.equal(omitted.reference_excerpts,undefined);
+  assert.match(omitted.reference_limit,/insufficient original text/);
+  fixture.reference_texts.SyntheticRef.physical_pages=[9];
+  assert.throws(()=>referencePages(fixture,manifest,{[file]:content}),/Unverified reference transcription/);
+});
+
 test('one-click saves sort by time and retain separate undoable deletion and replacement snapshots', async () => {
   const f=await setup();
   const blank=await f.engine.request('/api/save/export');

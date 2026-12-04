@@ -1,8 +1,8 @@
 # Proof2Game
 
-**Turn a math manuscript into a game you can play.**
+**Verify a math manuscript with independent review.**
 
-Give Proof2Game a paper, a draft, or your math notes. A team of Codex agents reviews the argument and builds a bilingual browser game where you can explore the proof one step at a time.
+Give Proof2Game a paper, a draft, or your math notes. Independent Codex agents review the theorems you confirm. You can ask for a bilingual learning game, a paper, or a referee report after validation.
 
 [Quick start](#quick-start) · [Meet the team](#meet-the-team) · [Play a shared game](#play-a-shared-game)
 
@@ -16,7 +16,11 @@ https://github.com/zhenyao-sun/Proof2Game
 
 Follow Manual setup in the repository README and load skills/proof2game/SKILL.md.
 Ask for my project folder and math manuscript or notes if I haven't provided them.
-Preserve my original and run the guided workflow through delivery. Use a native Codex Goal only if requested and available.
+Present the target theorem numbers and short statements for me to confirm.
+After I confirm, start a native Codex Goal if supported. Ask me if the host requires authorization.
+Preserve my original manuscript, build the separate script, and verify the confirmed theorems.
+End the Goal when verification is complete and give me the verified script and review record.
+Start any game or Writer output only if I explicitly request it.
 ```
 
 You can attach a LaTeX file, Markdown notes, or a PDF, or paste an arXiv link. An unfinished draft is enough to get started.
@@ -25,8 +29,8 @@ You can attach a LaTeX file, Markdown notes, or a PDF, or paste an arXiv link. A
 
 | Bring | Take away |
 | --- | --- |
-| **Your unpublished work** | A shareable game and an independently written paper in PDF and LaTeX. |
-| **A public paper** | A game that follows the edition you chose, plus a generic English referee report in Markdown based on the original paper and the final reviewed game script. |
+| **Your unpublished work** | A verified English script and review record. On request, a shareable game or an independently written paper in PDF and LaTeX. |
+| **A public paper** | A verified script checked against the edition you chose. On request, a game or an English referee report in Markdown. |
 
 Proof2Game keeps your original and builds a separate English game script. Independent Codex reviewers check the argument, verify source citations, and judge the external theorems the proof relies on. For public papers, a separate reviewer checks the route against the exact edition you supplied. For unpublished work, the team explores whether the proof can be made simpler.
 
@@ -92,15 +96,15 @@ One Codex session coordinates the work. Each specialist takes a different part o
 
 ## Play a shared game
 
-Open the shared GitHub Pages link to enter the game directly in your browser. No Codex installation or local server is needed to play.
+Open the shared game link to enter the game directly in your browser. No Codex installation or local server is needed to play.
 
 You can explore the map and locate the next house immediately. You can read without a key. To ask a question, verify your own DeepSeek API key in **Settings → AI Connection**. DeepSeek bills your account.
 
-New game exports include page-indexed Markdown transcriptions of their cited references. The tutor receives the relevant passages with the cited edition and page when answering a source question.
+New game exports can include transcriptions of the cited pages and essential context. The tutor receives available passages with the exact edition and physical page. The bibliography links to the cited source, including pages distributed by link alone.
 
 The browser remembers your verified connection. You can change or clear the key in **AI Connection**. The browser sends the key only to DeepSeek. Save files contain your reading progress and conversations. Transfer a current-format save to the same manuscript snapshot on another device. On a phone, the conversation opens separately and returns to the sentence. On a wide screen, reading and chat appear side by side.
 
-Authors receive a locally tested portrait website with a working DeepSeek tutor. They choose whether and when to [publish it to GitHub Pages](skills/proof2game/references/game.md#publish-the-website). Existing published games keep their original runtime until their author explicitly requests a new export.
+On request, authors receive a browser-tested portrait website. The handoff identifies whether real DeepSeek replies were tested. Authors choose the platform and audience for each [publication](skills/proof2game/references/game.md#publish-the-website). Existing exports keep the runtime included in their original package.
 
 ## Examples
 
@@ -112,18 +116,18 @@ Tell Proof2Game which draft to revise and share your feedback. For example, “R
 
 ## Manual setup
 
-Use macOS with ChatGPT Desktop or Codex, local terminal access and independent agent sessions. Native Codex Goals are optional. Proof2Game uses Git and Python 3.11 or later. Use Pandoc for checking Markdown referee reports, Poppler for PDF intake, TeX Live or MacTeX for compilation, and Node.js 22 or later for authoring checks. To play a newly exported game, players need a browser and a personal DeepSeek API key. The PDF navigation check uses `pdftotext` or `pypdf`. Revision comparisons use `PyMuPDF>=1.24.11,<2` to check the compiled output. Automatic markup also uses `latexdiff` in the coordinator’s TeX environment.
+Use macOS with ChatGPT Desktop or Codex, local terminal access and independent agent sessions. Verification creates a native Codex Goal by default where supported. The local ledger can track verification when Goal capability is unavailable or the user declines it. Proof2Game uses Git and Python 3.11 or later. Use Pandoc for checking Markdown referee reports, Poppler for PDF intake, TeX Live or MacTeX for compilation, and Node.js 22 or later for authoring checks. Players read in a browser and use a personal DeepSeek API key to ask questions. The PDF navigation check uses `pdftotext` or `pypdf`. Revision comparisons use `PyMuPDF>=1.24.11,<2` to check the compiled output. Automatic markup also uses `latexdiff` in the coordinator’s TeX environment.
 
 If you already have a verified release checkout, use it and let Proof2Game check for updates. For a fresh setup, run:
 
 ```sh
 proof2game_releases="$HOME/Library/Application Support/Proof2Game/releases"
 mkdir -p "$proof2game_releases"
-git clone --depth 1 --branch v0.9.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.9.0"
-python3 "$proof2game_releases/v0.9.0/skills/proof2game/scripts/release.py" verify
+git clone --depth 1 --branch v0.10.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.10.0"
+python3 "$proof2game_releases/v0.10.0/skills/proof2game/scripts/release.py" verify
 ```
 
-Load the skill at the `entrypoint` returned by the verifier. You can run the full guided workflow, ingest a reference PDF, verify an existing game script, or request a refactor. [Skill documentation](skills/proof2game/SKILL.md)
+Load the skill at the `entrypoint` returned by the verifier. You can start guided verification, verify an existing script, request a game or Writer output, ingest a PDF reference, or request a refactor. [Skill documentation](skills/proof2game/SKILL.md)
 
 ## License
 

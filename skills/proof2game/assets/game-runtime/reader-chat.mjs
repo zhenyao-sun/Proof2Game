@@ -34,13 +34,15 @@ export function dialogueMessages(game, level, turns, pages) {
   const anchor = sentenceText(game, level, submitted.sentence);
   const citations = [...anchor.matchAll(/\\cite\{([^}]+)\}(?:\*\{([^}]+)\})?/g)]
     .map(match => [match[1], match[2]].filter(Boolean).join(' ')).join(' ');
-  const {evidence} = lookupReferenceEvidence(game, pages, {topic:citations}, {message:submitted.question});
+  const {evidence,unavailable} = lookupReferenceEvidence(game, pages, {topic:citations}, {message:submitted.question});
   const related=relatedPassages(game,level);
   const context = {
     level_title: level.title,
     game_script: level.component_tex,
     ...(related.length ? {related_game_script:related} : {}),
     ...(evidence.length ? {reference_excerpts:evidence} : {}),
+    ...(unavailable ? {reference_limit: 'The package has insufficient original text for the requested source or locator. '
+      + 'Say what cannot be verified from the available excerpts. You can still explain what the game script itself says.'} : {}),
   };
   return [
     {role:'system', content:JSON.stringify(context)},

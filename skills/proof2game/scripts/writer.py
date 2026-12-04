@@ -75,7 +75,14 @@ def approved_snapshot(main):
     expected = {"math_review": "pass", "proof_obligations": "closed", "route_review": "pass"}
     require(all(approval.get(key) == value for key, value in expected.items()),
             "Current math, proof-closure and route approvals are required.")
-    return approval, clean["targets"]
+    targets = approval.get("targets", clean["targets"])
+    require(isinstance(targets, list) and targets and
+            all(isinstance(cid, str) and cid in clean["targets"] for cid in targets) and
+            len(set(targets)) == len(targets), "Approval must name confirmed target theorems in the snapshot.")
+    if targets != clean["targets"]:
+        scoped, _ = manuscript.parse(main, target_ids=targets)
+        require(scoped["cone"] == clean["cone"], "Snapshot contains work beyond the confirmed target dependencies.")
+    return approval, targets
 
 
 def exact_target(path):

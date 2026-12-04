@@ -26,15 +26,19 @@ To check session capacity, use `python3 scripts/state.py --task TASK --host-sess
 
 | Operation | Additional fields |
 | --- | --- |
-| `init` | `entry` (`guided`, `verify`, or `refactor`), actual `tool_release`, and optional `models` mapping role names from [roles.json](roles.json) to `[model,effort]`. Guided and verify require actual `coordinator:{session,model,effort,evidence}`. Omit `goal` or pass `null` for ledger-only mode; otherwise provide a real host receipt `goal:{id,evidence}`. Manual refactor takes the concrete `reason`. |
-| `start` | Same fields as init. Starts a new entry from completed state, or after an explicit abandonment at a paused boundary (`abandon_evidence`). Valid classifications and accumulated evidence remain. |
-| `takeover` | At a paused guided or verify boundary, record the user's `confirmation` and a new actual `coordinator` in the same format as `init`. Verify the old coordinator has stopped before calling. A ledger-only task can omit `goal`; an already Goal-bound task requires a different, active native Goal receipt and cannot be detached by takeover. The operation records both identities and preserves the pause, round, and existing review evidence. Resume separately after checking worker availability. |
-| `advance` | No extra fields. Call while awaiting next dispatch, after a guided route pass, or after confirmed last-target withdrawal. On a legacy approval or delivery that still needs a theorem supplement it returns to review first. |
-| `goal-complete` | Only for a Goal-bound task: the same `goal_id` and verifiable host completion `evidence`. Call the actual Goal tool only once the ledger shows `phase:complete`, then record its return. In ledger-only mode, `phase:complete` is sufficient. |
-| `select-release` | Actual approved `tool_release`, user `approval` receipt, verified `compatibility` evidence, and the supported ledger `schema` (currently 1). Retains completed results and rebinds unfinished actions. If a confirmed review-policy change makes an unapplied review round incomparable, at a paused review boundary set `restart_review:true` and `restart_review_evidence` to archive the interrupted round and bindings without counting it, keep the existing snapshot and valid classifications, and resume at dispatch. Finish an active application or delivery before switching their release. When an upgrade needs supplemental theorem review, the ledger can suspend a pending approval or delivery while it obtains that review. |
+| `begin` | `entry` of `guided` or `verify`, actual `tool_release`, real `coordinator:{session,model,effort,evidence}`, and `scope:{confirmation,targets:[{id,number,statement}]}`. Use the user's actual confirmation and stable Main Results statement IDs. For unnumbered theorems use a source locator as `number`. Optional `models` overrides named roles except the fixed unpublished-paper Writer. Optional `deliveries` maps requested product names to specific user-request evidence. This creates a setup checkpoint before `main.tex` is required. |
+| `track-goal` | The real host receipt `goal:{id,evidence}`, or `goal_fallback:{reason,evidence}` with `unavailable` or `declined`. The same fields can be included in `begin`. Use this operation during setup or when reentering verification with unsettled tracking. When an unrelated Goal is present, preserve it and ask the user before action. |
+| `init` | In setup, the latest `expected_revision` attaches `main.tex` to the recorded scope and tracking. For an existing script without a ledger, `init` may also take all `begin` fields and the Goal receipt or fallback in one operation. Manual refactor uses `entry:refactor`, the selected release, and concrete `reason`. Include an actual Goal receipt for a standalone action only if the user separately requested one. |
+| `set-scope` | On the same manuscript version, pass the new user-confirmed `scope`. Keep the current Goal. The ledger archives interrupted review actions, retains valid evidence, and recalculates the dependency union. Finish or preserve staged writes at a recoverable boundary first. Use this to reconcile a resumed older ledger with the confirmed scope after an approved upgrade, while keeping its historical receipts. |
+| `start` | Start a new verification after the previous run ended, using the same fields as direct `init`. An explicit abandonment of a paused verification takes `abandon_evidence` and, if its bound Goal remains open, `previous_goal_end:{id,evidence}` for the real recorded closure. |
+| `takeover` | At a paused boundary, record the user's transfer `confirmation` and new `coordinator` in the same format as `begin`. If previously Goal-bound, record `previous_goal_end:{id,evidence}` with the old Goal's actual closure and bind the new `goal` or eligible host fallback. Do this only after confirming the old chat is stopped at its checkpoint and the user chose transfer. Resume separately. |
+| `advance` | After setup, dispatch the next work. At a same-version route pass, seal the verified script and return `state.verification`. After confirmed final withdrawal, record the ended verification with outcome `withdrawn`. After verification and any Goal close, activate explicitly requested deliveries. An approved legacy task may first need an external-theorem supplement. |
+| `goal-complete` | When the verification endpoint is recorded and the actual host Goal has closed, save its matching `goal_id` and the observed closure `evidence`. Keep the actual verifier outcome distinct from the lifecycle receipt. Ledger-only verification ends when the verification receipt is recorded. |
+| `select-release` | Actual approved `tool_release`, user `approval`, verified `compatibility`, and supported ledger `schema` (currently 1). Retains completed results and rebinds unfinished actions. At a paused, unapplied review boundary, `restart_review:true` and `restart_review_evidence` archive the interrupted round and bindings without counting it. Settle an active application or prepared delivery before switching its release, except when an upgrade must first obtain a supplemental theorem review. |
 
-The first round contains all Main Results components. Subsequently each new round schedules
-unsafe components in the dependency union and any required supplemental theorem reviews.
+The first round contains the confirmed target statements and their applicable
+Main Results conventions. Each later round reviews unsafe components in the confirmed
+dependency union plus applicable supplemental external-theorem reviews.
 A supplement uses the component's bound legacy `sources` result and schedules only
 `external_theorems`. The `reuse` result alone does not create a supplement. An unfinished
 legacy round can finish with its saved gate positions. The ledger supplements any resulting
@@ -92,18 +96,14 @@ When several distinct current Reviewer gates have returned, `scripts/review_disp
   `version_override: {version, user_confirmation}` with the exact registered version and the user's decision.
   Both versions are recorded and the same Reviewer continues from the waiting gate.
   A pass after a required wait must cite the resolved reference ID and original SHA-256 with physical pages.
-  An `unavailable` response leaves a Reviewer or Fixer source wait in place. An explicit optional waiver
-  can resume the gate and is reusable while the same work remains optional.
-- Batcher returns `issue_ids`, a lossless ordered list of the entire batch. Include
-  `groups` in a structured handoff. Each group supplies a nonempty `relationship`
-  and its ordered `issue_ids`; the combined groups must match the full order.
-  The ledger holds the accepted findings. If the receipt also copies them in a
-  group's `findings` array, each object must be the exact accepted issue record
-  with its `id` added, in group order. Any supplied `pending_source_tokens` must
-  match the assignment. The runtime queues one serial Fixer after the batch.
-  A Fixer action with `waiting.kind: reviewer-sources`
-  cannot bind or accept progress. Use one of `waiting.tokens` to resolve the corresponding Reviewer
-  source. Arrival reopens the original review, and a changed set of finding IDs requires a new Batcher handoff.
+  For a Reviewer, `status: unavailable` with `user_confirmation` records that the user cannot obtain the source and releases the same gate to give a verdict. The Reviewer must record `nonpass` if the source is indispensable. An unconfirmed search failure leaves the wait in place. An optional waiver can resume the gate and is reusable while the source remains optional.
+- After all Reviewer verdicts, Batcher returns `issue_ids`, a lossless ordered
+  list of the entire batch. Include `groups` in a structured handoff. Each group
+  supplies a nonempty `relationship` and its ordered `issue_ids`; the combined
+  groups must match the full order. If a group copies each finding, the object
+  must match the accepted record exactly with its `id` added. The ledger then
+  queues one serial Fixer. The `pending_source_tokens` field is empty for a
+  current batch. Older saved partial batches are gathered again after all verdicts.
   `fixer-progress` and Fixer results take optional `issues`, a map from issue ID to
   `{status,evidence}` for `fixed`, `resolved`, `irrelevant`, `clarified`, `disagreed`, or
   `blocked`, and the task-relative `staging` directory. The whole round must be
@@ -128,7 +128,7 @@ When several distinct current Reviewer gates have returned, `scripts/review_disp
   `decision` (`keep` or `rollback`) and `decision_evidence`.
 - A Refactor implementation returns `candidate`, `no-change`, or `blocked`. A
   candidate from Fixer, Explorer, or Refactor supplies task-relative `candidate`
-  (under `staging/`, a complete staged game script) and the parsed `candidate_digest`.
+  (under `staging/`, a complete staged game script) and the parsed `candidate_digest` from `manuscript.py inspect CANDIDATE/main.tex --targets ID ...` using the action’s target IDs, when supplied.
   This does not apply it. The coordinator inspects compilation, evidence and the proposed
   effect, then submits the operation below. For a merged round, pass any newly resolved
   issues with their independent supporting reason. If issues remain, the Fixer continues
@@ -187,29 +187,15 @@ changes using the same workflow. Never reinitialize around an existing legacy le
 
 ## Delivery
 
-After `advance` at a guided approval, read `state.delivery`. Its immutable filtered
-`main.tex` and `approval.json` supply the game and the applicable public referee
-report. Public approvals schedule both `game` and `referee`. Their
-`referee_comparison: true` binds the referee comparison to the preserved original,
-and confirmed original-text findings are included when present. Report-only
-withdrawal has `snapshot_digest: null` and a distinct certificate that authorizes
-the public referee report. The unpublished last-target branch ends without a game
-or paper.
+Use only the products the user requested. During verification or after its endpoint, record them with `request-delivery` and a `deliveries` object mapping each requested product to the user's actual instruction. Use `game`, `paper` for unpublished work, `referee` for a verified public manuscript, or `withdrawal-referee` for an explicitly requested public hard-error report after withdrawal. A request can also be recorded at `begin` or direct `init`. After verification and any bound Goal have closed, `advance` opens the requested products.
 
-Unpublished approvals schedule `game` and `paper`. For the paper, use
-`state.delivery.paper_approval_path` and its adjacent `main.tex` as the retained
-approved script input. Earlier approvals without this field use `approval_path`
-and its adjacent `main.tex`. Follow the [paper handoff](writer.md#complete-paper)
-to provide the other materials to the independent Writer. The paper receipt
-binds exact delivered files and the script input it received. The coordinator checks
-compilation and file completeness.
+For a verified script use `state.verification.approval_path` and its adjacent sealed `main.tex`. For delivery the same binding appears in `state.delivery`. A public approval with `referee_comparison: true` binds comparison to the preserved original. Report-only withdrawal uses a distinct certificate with `snapshot_digest: null`. For a paper, use `state.delivery.paper_approval_path` and its adjacent `main.tex` as the retained approved script input. Historical paper approvals may use `approval_path`. The [paper handoff](writer.md#complete-paper) specifies the rest of the input and the compilation and file checks.
 
 Submit `deliverable` for each product (`game`, `paper`, or `referee`) with the exact
 `snapshot_digest` (including null for withdrawal), its `kind`, `status`, and `evidence`.
 Statuses are `pending`, `blocked`, `checked`, and `delivered`. Checked takes the
 task-relative `artifact` and its actual `sha256`; Writer receipts are revalidated.
-Record actual user delivery after check. The guide ends only once all applicable
-products are delivered. Independent output problems block only the affected product.
+Record actual user delivery after check. Track each requested product to delivery. Independent output problems affect only that product.
 
 For a user-requested replacement referee report on the same approval, finish and verify the new Writer bundle, then hand over its editable Markdown file. Record a `deliverable` for `kind: referee` with `status: replacement-delivered`, the usual snapshot, artifact, sha256 and verification evidence, the previous report's `previous_sha256`, and a `message_receipt` for the new handoff. This replaces the referee entry in one transaction and records its predecessor in history. Use a fresh bundle. The same operation works after the guided task has finished.
 
@@ -217,7 +203,7 @@ For an incidental substantial math concern in the game or public referee report,
 `incident` operation takes `kind` (`script` or `counterexample`), the exact current
 `snapshot_digest`, affected `components` when known, and specific `evidence`.
 It revokes the affected approval, records prior receipts for replacement notices,
-and reenters validation. A counterexample concern is first rechecked by the queued
+and reenters validation. The earlier Goal and closure remain in history. Record the new validation tracking with `track-goal` before dispatch. A counterexample concern is first rechecked by the queued
 Fixer. Its result is `confirmed`, `refuted`, or `blocked`, with any revised
 `report_findings`. A failed withdrawal ground can return to user refactor. Use the
 game production flow for translation corrections.
@@ -234,6 +220,5 @@ During an unpublished game's shared-script incident, the current paper moves to
 `state.independent_paper`. Use its `approval_path`, adjacent `main.tex`,
 `snapshot_digest`, and `products.paper` to continue checking or delivering that
 paper under its original input. A replacement `state.delivery` covers the game.
-Finish the guided ledger and any bound Goal after both applicable outputs have been delivered. Use
-a current verified script for a new paper or revision. The retained input remains
+Track the retained paper and any requested replacement game until their individual deliveries. Use a current verified script for a new paper or revision. The retained input remains
 available to check an already bound paper or its marked copy.
