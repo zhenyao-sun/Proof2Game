@@ -1,11 +1,11 @@
-import {loadBrowserGame} from './browser-engine.mjs';
-import {createCardView} from './card-view.mjs';
+import {loadBrowserGame} from './reader-engine.mjs';
+import {createReaderView} from './reader-view.mjs';
 
 const $ = id => document.getElementById(id);
 const dialog = $('ai-dialog');
 const copy = {
   en: {
-    description: 'This browser saves your API key for future visits. Tutor requests go directly to DeepSeek and are billed to your account.',
+    description: 'This browser saves your API key for future visits. Messages go directly to DeepSeek and are billed to your account.',
     missing: 'Key needed', unverified: 'Verify key', verifying: 'Verifying…', verified: 'Verified ✓',
     failed: 'Verification failed. Check the key, model access and network, then retry.',
     invalid_key: 'Key rejected. Replace it and verify again.', balance: 'Insufficient balance. Top up and verify again.',
@@ -13,7 +13,7 @@ const copy = {
     existing: 'Saved key · enter a new key to replace it', enter: 'Enter your API key', invalid: 'Enter a key without spaces.', close: 'Close'
   },
   zh: {
-    description: 'API Key 保存在当前浏览器，重开游戏后可继续使用。导师请求直接发给 DeepSeek，费用计入你的账户。',
+    description: 'API Key 保存在当前浏览器，重开游戏后可继续使用。消息直接发给 DeepSeek，费用计入你的账户。',
     missing: '待配置', unverified: '待验证', verifying: '验证中…', verified: '已验证 ✓', failed: '验证失败。请检查 Key、模型访问权限和网络后重试。',
     invalid_key: 'Key 已失效，请更换并重新验证。', balance: '余额不足，请充值后重新验证。',
     apply: '申请 API Key ↗', verify: '验证', clear: '清除',
@@ -142,7 +142,7 @@ try {
     $('paper-byline').textContent = result.game.paper.authors.join(', ')+' · '+result.game.paper.version;
     $('paper-credit').hidden = false;
   }
-  window.createProof2GameCardView = createCardView;
+  window.createProof2GameReaderView = createReaderView;
   await import('./app.js');
 } catch(error) {
   const target = $('global-error'); target.hidden = false; target.textContent = error.message;

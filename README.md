@@ -35,10 +35,9 @@ The Summary opens with one sentence stating the paper’s main contribution. The
 ## What it's like to play
 
 - **Explore the proof village.** Follow the roads between convention stations, statement halls and proof workshops. Completed houses light up. Use **Continue learning** to find your next house, then tap it to enter.
-- **Work through one idea at a time.** Each card teaches one small step in a single sentence. Tap ✓ to continue, ↻ to explain what was unclear, or → to start a branch about your own question. You can open several branches from a card and explore further branches within them.
-- **Follow a branch at your own pace.** Drag up or down to read its cards. Drag right to return to the exact card where you started. Drag left to choose a branch and resume at its latest card. Completing a branch brings you back to its starting point.
-- **Read and revisit the source.** Switch to **Original** to read the manuscript and follow its references. Confirm the main line’s finish card or mark the level understood in Original to unlock the next house. To revisit an earlier step, tap × and confirm to remove that card and everything growing from it.
-- **Keep a checkpoint.** Save a card tree in one click, restore the progress you had before a load or import, or download a save for the same game on another device.
+- **Read the original one sentence at a time.** Tap ✓ to reveal the next sentence. Earlier sentences stay in place. Confirm the last sentence to unlock the next level.
+- **Ask about any sentence you can see.** Tap ? beside it to open that level’s DeepSeek conversation. Each question carries the sentence you selected when you sent it, and the other messages in the level remain in the conversation.
+- **Keep a checkpoint.** Save reading progress and conversations, or download a save for the same game on another device.
 
 ## Meet the team
 
@@ -95,11 +94,11 @@ One Codex session coordinates the work. Each specialist takes a different part o
 
 Open the shared GitHub Pages link to enter the game directly in your browser. No Codex installation or local server is needed to play.
 
-You can explore the map and locate the next house immediately. To enter a level, open **Settings → AI Connection** and verify your DeepSeek API key. DeepSeek generates tutor cards and bills your account.
+You can explore the map and locate the next house immediately. You can read without a key. To ask a question, verify your own DeepSeek API key in **Settings → AI Connection**. DeepSeek bills your account.
 
 New game exports include page-indexed Markdown transcriptions of their cited references. The tutor receives the relevant passages with the cited edition and page when answering a source question.
 
-The browser remembers your verified connection. You can change or clear the key in **AI Connection**. The browser sends the key only to DeepSeek. Save files contain your cards, branches, submitted questions and understanding records. Transfer a current-format save to the same manuscript snapshot on another device. The map, original text and card canvas stay upright in portrait and wide windows.
+The browser remembers your verified connection. You can change or clear the key in **AI Connection**. The browser sends the key only to DeepSeek. Save files contain your reading progress and conversations. Transfer a current-format save to the same manuscript snapshot on another device. On a phone, the conversation opens separately and returns to the sentence. On a wide screen, reading and chat appear side by side.
 
 Authors receive a locally tested portrait website with a working DeepSeek tutor. They choose whether and when to [publish it to GitHub Pages](skills/proof2game/references/game.md#publish-the-website). Existing published games keep their original runtime until their author explicitly requests a new export.
 
@@ -120,8 +119,8 @@ If you already have a verified release checkout, use it and let Proof2Game check
 ```sh
 proof2game_releases="$HOME/Library/Application Support/Proof2Game/releases"
 mkdir -p "$proof2game_releases"
-git clone --depth 1 --branch v0.8.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.8.0"
-python3 "$proof2game_releases/v0.8.0/skills/proof2game/scripts/release.py" verify
+git clone --depth 1 --branch v0.9.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.9.0"
+python3 "$proof2game_releases/v0.9.0/skills/proof2game/scripts/release.py" verify
 ```
 
 Load the skill at the `entrypoint` returned by the verifier. You can run the full guided workflow, ingest a reference PDF, verify an existing game script, or request a refactor. [Skill documentation](skills/proof2game/SKILL.md)

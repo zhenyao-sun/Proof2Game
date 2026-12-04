@@ -14,6 +14,7 @@ import tempfile
 from urllib.parse import quote, unquote, urlsplit
 
 import manuscript
+import reading
 import reference_ocr
 from sources import published_by
 from state import default_models
@@ -21,8 +22,8 @@ from state import default_models
 
 TUTOR_MODEL, TUTOR_REASONING = default_models()["tutor"]
 BROWSER_FILES = (
-    'app.js', 'style.css', 'browser-entry.mjs', 'browser-engine.mjs',
-    'card-tree.mjs', 'card-tutor.mjs', 'card-view.mjs',
+    'app.js', 'style.css', 'browser-entry.mjs', 'reader-engine.mjs',
+    'reader-chat.mjs', 'reader-view.mjs', 'reader.css',
     'level-tree.mjs', 'ai-connection.mjs', 'save-store.mjs', 'reference-evidence.mjs',
 )
 
@@ -669,7 +670,7 @@ def browser_assets():
     return assets
 
 
-def export_pages(output, game, content, script, verify_delivery):
+def export_pages(output, game, content, script, verify_delivery, alignment=None):
     """Stage a static site with game data and a launch page. Publication is separate."""
     for ref in game['references']:
         if not ref['source_url']:
@@ -678,7 +679,11 @@ def export_pages(output, game, content, script, verify_delivery):
     game['distribution'] = 'pages'
     game['tutor_provider'] = 'deepseek'
     game['reference_files'] = {}
-    data = {'game.json': canonical(game), **content}
+    try:
+        index = reading.make_index(game, alignment)
+    except ValueError as exc:
+        raise Rejected(str(exc)) from exc
+    data = {'game.json': canonical(game), reading.INDEX: canonical(index), **content}
     release = (script.parents[3] / 'VERSION').read_text(encoding='ascii').strip()
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', release):
         raise Rejected('Pages export requires a numbered Proof2Game release.')
@@ -698,7 +703,7 @@ def export_pages(output, game, content, script, verify_delivery):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(payload)
         for name, payload in data.items():
-            if (name != 'game.json' and not name.startswith(('snapshot/', 'translation/zh/')) and
+            if (name not in ('game.json', reading.INDEX) and not name.startswith(('snapshot/', 'translation/zh/')) and
                 not re.fullmatch(r'references/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\.md', name)) or any(
                 not part or part.startswith('.') or any(c in '%\\?#' or ord(c) < 32 for c in part)
                 for part in name.split('/')
@@ -759,7 +764,7 @@ def export(main, output, approval=None, source_bindings=None, references_dir=Non
         raise Rejected('The installed game runtime is incomplete.')
     output.parent.mkdir(parents=True, exist_ok=True)
     content = {'snapshot/' + name: data for name, data in files.items()} | chinese_files | reference_texts
-    export_pages(output, game, content, script, verify_delivery)
+    export_pages(output, game, content, script, verify_delivery, translation.get('reading_alignment'))
     return dict(result, distribution='pages', published=False, artifact_sha256=site_digest(site_inventory(output)))
 
 

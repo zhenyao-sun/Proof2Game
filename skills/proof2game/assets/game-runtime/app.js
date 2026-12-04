@@ -3,8 +3,8 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const boardGame = Boolean(window.proof2gameBrowser && document.body?.classList.contains('board-game'));
-  const cardGame = Boolean(window.createProof2GameCardView);
-  let cards;
+  const readerGame = Boolean(window.createProof2GameReaderView);
+  let reader;
   const boardViews = new Map();
   let state = null;
   let currentLevel = null;
@@ -169,14 +169,14 @@
     branchQuestion:'What would you like to explore?',rewriteQuestion:'Which part was unclear?',restoreInput:'Edit submitted text',
     preparing:{start:'Preparing the opening card…',branch:'Preparing the branch goal…',rewrite:'Rewriting this card…',advance:'Preparing the next card…'},
     network:'The card could not be generated. Please retry.',balance:'Insufficient DeepSeek balance.',rateLimited:'DeepSeek is busy. Please retry.',
-    tutorFormat:'The tutor could not format one short card.',saveDescription:'Load a saved card tree or download a copy of your progress.'});
+    tutorFormat:'The tutor could not format one short card.',saveDescription:'Load a reading save or download a copy of your progress and conversations.'});
   Object.assign(zh,{mapSettings:'设置',canvas:'卡片画布',columnReading:'当前卡片列',mainLine:'主线',branchLine:'支线',cardCount:n=>n+' 张卡',
     backOrigin:'右拖回发起卡',pickBranch:'左拖选支线',branches:'选择支线',noBranches:'这列还没有支线。',dismiss:'关闭',
     deleteCard:'删除本卡及其子树',confirmDelete:'确认',branch:'开支线',rewrite:'重讲',advance:'我已理解这一步',finish:'确认完成',
     branchQuestion:'想聊什么？',rewriteQuestion:'哪里没懂？',restoreInput:'编辑已提交的内容',
     preparing:{start:'正在准备开场卡…',branch:'正在准备支线目标卡…',rewrite:'正在重讲这张卡…',advance:'正在准备下一张卡…'},
     network:'这张卡未能生成，请重试。',balance:'DeepSeek 账户余额不足。',rateLimited:'DeepSeek 请求繁忙，请稍后重试。',
-    tutorFormat:'导师未能生成一句简短的卡片。',saveDescription:'可以载入已保存的卡片树，也可以下载进度副本。'});
+    tutorFormat:'导师未能生成一句简短的卡片。',saveDescription:'可以载入存档，也可以下载阅读进度和对话的副本。'});
   function language(){return state?.game?.chinese&&state.progress.language==='中文'?'中文':'English';}
   function words(){return language()==='中文'?zh:en;}
   function t(key){return words()[key]??en[key]??key;}
@@ -193,7 +193,7 @@
     document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
     document.querySelectorAll('[data-i18n-label]').forEach(el => { el.setAttribute('aria-label',t(el.dataset.i18nLabel)); });
     document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title=t(el.dataset.i18nTitle); });
-    if(cardGame){renderLanguageMenus();return;}
+    if(readerGame){renderLanguageMenus();return;}
     $('chat-input').placeholder = t('placeholder');
     document.querySelector('.garden').setAttribute('aria-label', t('map'));
     ['close-level','close-level-small'].forEach(id => $(id).setAttribute('aria-label', t('close')));
@@ -453,7 +453,9 @@
               const row=element('div','numbered-equation'),numbers=element('div','equation-numbers');
               for(const key of part.equation.references){
                 const ref=referenceTarget(key);if(!ref)continue;
-                const number=internalReferenceLink(key,'('+ref.number+')');number.id=referenceAnchor(key);numbers.append(number);
+                const number=internalReferenceLink(key,'('+ref.number+')');
+                if(tokens.anchorLabels)number.id=referenceAnchor(key);
+                numbers.append(number);
               }
               row.append(frame,numbers);parent.append(row);
             }else parent.append(frame);
@@ -508,7 +510,7 @@
       .replace(/\\(?:begin|end)\{itemize\}/g,'\n\n')
       .replace(/\\(?:begin|end)\{(?:Theorem|Lemma|Proposition|Corollary|Claim|proof|remark|definition|convention)\}(?:\[[^\]]*\])?/gi,'');
     const tokens=[];
-    tokens.anchorLabels=Boolean(options.levelId);
+    tokens.anchorLabels=Boolean(options.levelId&&options.anchors!==false);
     let equationIndex=options.equationOffset||0;
     tokens.mathMacros=state?.game?.math_macros||{};
     const parts=mathSegments(text,namespace);
@@ -520,7 +522,7 @@
     for(const [index,chunk] of proseMarkup(prose).split(/\n\s*\n/).entries()) {
       if(index)el.append(element('div','paragraph-break'));
       const block=element('span','prose-run');
-      const joined=chunk.replace(/\n/g,' ');
+      const joined=options.preserveLines?chunk:chunk.replace(/\n/g,' ');
       const heading=joined.match(/^\s*#{1,6}\s+(.*)$/);
       if(heading) {const h=element('h4');inlineText(h,heading[1],tokens);block.append(h);}
       else inlineText(block,joined,tokens);
@@ -759,7 +761,12 @@
     requestAnimationFrame(frame);
   }
   function updateFormulaEdges(frame,scroller){
-    const overflow=scroller.clientWidth>0 && scroller.scrollWidth>scroller.clientWidth+1;
+    let overflow=scroller.clientWidth>0 && scroller.scrollWidth>scroller.clientWidth+2;
+    if(readerGame&&overflow&&frame.classList.contains('inline-equation-frame')){
+      const pane=frame.closest('.reader-sentence-text,.reader-message-body,#reader-quote-text,.original-text');
+      const mathWidth=scroller.querySelector('.katex-html')?.getBoundingClientRect().width || scroller.scrollWidth;
+      if(pane)overflow=mathWidth>pane.clientWidth+2;
+    }
     frame.dataset.fadeLeft=String(overflow && scroller.scrollLeft>1);
     frame.dataset.fadeRight=String(overflow && (scroller.scrollLeft||0)+scroller.clientWidth<scroller.scrollWidth-1);
     return overflow;
@@ -868,7 +875,7 @@
     }
     banner.hidden=!text || inlineVisible;banner.textContent=text;
   }
-  if(!cardGame)$('messages').addEventListener('scroll',()=>{if(pendingTask)updateTopic();},{passive:true});
+  if(!readerGame)$('messages').addEventListener('scroll',()=>{if(pendingTask)updateTopic();},{passive:true});
   window.addEventListener('proof2game-topic',event=>{
     const topic=event.detail;
     if(!pendingTask || !topic || topic.level_id!==pendingTask?.levelId || topic.mode!==pendingTask.mode)return;
@@ -1067,7 +1074,7 @@
     }
   }
   function renderLevel() {
-    if(cardGame){cards?.render();return;}
+    if(readerGame){reader?.render();return;}
     if (!currentLevel || !state) return;
     const level=levels().find(item=>item.id===currentLevel); if (!level) return;
     renderMobileControls();
@@ -1171,7 +1178,7 @@
     if(state&&next.progress.revision<state.progress.revision)return;
     state=next;applyInterface();
     renderConnectionStatus();
-    renderForest();renderLevel();renderSaves();if(!cardGame)renderUndo();schedulePrefetch();
+    renderForest();renderLevel();renderSaves();if(!readerGame)renderUndo();schedulePrefetch();
   }
   function renderConnectionStatus(){
     if(!state)return;
@@ -1201,7 +1208,7 @@
     return null;
   }
   function schedulePrefetch(){
-    if(cardGame){cards?.schedulePreparation();return;}
+    if(readerGame)return;
     clearTimeout(prefetchTimer);
     const levelId=prefetchLevel();if(!levelId)return;
     prefetchTimer=setTimeout(()=>{
@@ -1487,7 +1494,7 @@
       if(epoch!==actionEpoch)return false;
       if(restoring){
         closeLevel({keepPending:true});currentLevel=null;
-        cards?.reset();conversationDrafts.clear();unsentChatMessages.clear();levelViews.clear();boardViews.clear();
+        reader?.reset();conversationDrafts.clear();unsentChatMessages.clear();levelViews.clear();boardViews.clear();
         alignedPassage=null;pendingViewMode=null;deferredOpening=null;forestViewInitialized=false;
         window.history.replaceState(null,'',window.location.pathname);
       }
@@ -1532,7 +1539,7 @@
     if(anchor)scroll.scrollTop+=target.getBoundingClientRect().top-scroll.getBoundingClientRect().top-12;
   }
   async function openLevel(id,options={}) {
-    if(cardGame)return cards.open(id,options);
+    if(readerGame)return reader.open(id,options);
     if (saveBusy) return;
     const {available}=levelStatus();
     if(!levels().some(level=>level.id===id))return;
@@ -1614,7 +1621,7 @@
     const source=fromHistory && entry && entry.depth < referenceDepth ? entry.source : null;
     await openLevel(id,{historyMode:'none',reference:query.get('ref'),source});
   }
-  if(!cardGame){
+  if(!readerGame){
   document.addEventListener('click',event=>{
     const link=event.target.closest?.('a.internal-reference');
     if(!link||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
@@ -1804,16 +1811,16 @@
       if(next){notice('global-error','');centerHouse(next.id);}
     });
   }
-  if(cardGame){
-    cards=window.createProof2GameCardView({$, engine:window.proof2gameBrowser, state:()=>state, level:()=>currentLevel,
-      setLevel:id=>{currentLevel=id;}, accept, t, words, element, levelStatus, language, needsBrowserKey, notice,
-      renderRich, renderOriginal, renderLevelHeading, focusReference, scheduleEquationCheck, flyToUnlockedHouse, discardReferenceForward});
+  if(readerGame){
+    reader=window.createProof2GameReaderView({$, engine:window.proof2gameBrowser, state:()=>state, level:()=>currentLevel,
+      setLevel:id=>{currentLevel=id;}, accept, t, element, levelStatus, language, notice,
+      renderRich, renderOriginal, renderLevelHeading, focusReference, scheduleEquationCheck, flyToUnlockedHouse});
     bindGameControls();
-    cards.initialize();
+    reader.initialize();
     window.addEventListener('proof2game-progress',event=>accept(event.detail));
-    window.addEventListener('resize',()=>{scheduleEquationCheck();if(state)renderForest();});
+    window.addEventListener('resize',()=>{scheduleEquationCheck();if(state){reader.render();renderForest();}});
     window.addEventListener('pageshow',event=>{if(event.persisted)request('/api/game').then(accept).catch(()=>{});});
-    request('/api/game').then(result=>{accept(result);cards.navigate(false);}).catch(error=>notice('global-error',error.message));
+    request('/api/game').then(result=>{accept(result);reader.navigate();}).catch(error=>notice('global-error',error.message));
     return;
   }
   async function flushViewSelection(){
@@ -1897,7 +1904,7 @@
   }
   $('understand-all').addEventListener('click',()=>act('understand_all'));
   function closeLevel(options={}) {
-    if(cardGame)return cards.close(options);
+    if(readerGame)return reader.close(options);
     if(!options.keepPending)pendingNavigation=null;
     clearTimeout(prefetchTimer);
     rememberView();guideAsking=false;

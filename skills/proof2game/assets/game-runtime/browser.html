@@ -9,11 +9,12 @@
   <title>Proof2Game</title>
   <link rel="stylesheet" href="./vendor/katex.min.css">
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./reader.css">
   <script defer src="./vendor/katex.min.js"></script>
   <script defer src="./vendor/auto-render.min.js"></script>
   <script type="module" src="./browser-entry.mjs"></script>
 </head>
-<body class="board-game card-game">
+<body class="board-game card-game reader-game">
   <div class="game-shell">
   <header class="topbar">
     <a class="wordmark" data-i18n-label="home" href="./" aria-label="Proof2Game home"><span class="brand-mark" aria-hidden="true">✳︎</span> Proof2Game<span class="brand-dot">.</span></a>
@@ -48,49 +49,46 @@
     </section>
   </main>
   </div>
-  <dialog id="level-dialog" class="level-dialog" data-panel="canvas" aria-labelledby="level-title">
-    <div class="mobile-level-toolbar">
-      <nav class="mobile-history" data-i18n-label="referenceHistory" aria-label="Reference navigation">
-        <button id="mobile-back" class="mobile-icon" type="button" data-i18n-label="referenceBack" data-i18n-title="referenceBack" aria-label="Back" title="Back" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
-        <button id="mobile-forward" class="mobile-icon" type="button" data-i18n-label="referenceForward" data-i18n-title="referenceForward" aria-label="Forward" title="Forward" disabled><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9.5 5.5 6.5 6.5-6.5 6.5"/></svg></button>
-      </nav>
-      <div class="mobile-panels" role="group" data-i18n-label="level" aria-label="Level">
-        <button id="mobile-content" type="button" aria-pressed="false" aria-controls="component-panel" data-i18n="original">Original</button>
-        <button id="mobile-canvas" type="button" aria-pressed="true" aria-controls="card-canvas" data-i18n="canvas">Card Canvas</button>
-      </div>
-      <div class="mobile-actions">
-        <div class="save-tools level-save-tools"><button id="save-game-level" data-i18n="saveGame" class="plain-button" type="button">Save game</button><button id="open-saves-level" data-i18n="savedGames" class="plain-button" type="button">Saved games</button></div><span id="level-save-status" class="save-inline-status" role="status"></span>
+  <dialog id="level-dialog" class="level-dialog" data-panel="reading" aria-labelledby="level-title">
+    <header class="reader-bar">
+      <button id="reader-back" class="reader-icon" type="button" aria-label="Back to map" title="Back to map">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 5 3 12l7 7M3 12h17"/></svg>
+      </button>
+      <div class="reader-title"><h2 id="level-title" tabindex="-1"></h2><span id="mobile-level-meta" hidden></span><span id="reader-mobile-chat">DeepSeek</span></div>
+      <div class="reader-settings level-save-tools save-tools">
+        <button id="save-game-level" data-i18n="saveGame" class="plain-button" type="button">Save game</button>
+        <button id="open-saves-level" data-i18n="savedGames" class="plain-button" type="button">Saved games</button>
+        <span id="level-save-status" class="save-inline-status" role="status"></span>
         <select id="language-level" class="plain-button language-menu" aria-label="Language" hidden><option value="English" lang="en">English</option><option value="中文" lang="zh-CN">中文</option></select>
-
-        <button id="close-level-small" class="mobile-icon" type="button" data-i18n-label="close" data-i18n-title="close" aria-label="Close level" title="Close level"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
-    </div>
-    <header class="card-level-heading"><h2 id="level-title"></h2><span id="mobile-level-meta" hidden></span></header>
+    </header>
     <div id="level-error" class="notice error" role="alert" hidden></div>
-    <div class="level-layout">
-      <section id="component-panel" class="component-panel" hidden>
-        <div class="component-scroll"><div id="level-original" class="original-text math-content"></div><div id="level-images" class="level-images"></div></div>
-        <footer class="component-footer"><button id="understand-all" class="whole-button component-confirmation" type="button"></button></footer>
+    <div class="reader-layout">
+      <section id="component-panel" class="component-panel" aria-label="Reference" hidden>
+        <div class="component-scroll" tabindex="0"><div id="level-original" class="original-text math-content"></div><div id="level-images" class="level-images"></div></div>
       </section>
-      <section id="card-canvas" aria-label="Card Canvas" data-i18n-label="canvas">
-        <header class="column-heading"><strong id="column-name"></strong><span id="column-progress"></span></header>
-        <div class="column-stage">
-          <div id="card-viewport" tabindex="0" data-i18n-label="columnReading" aria-label="Current column"><ol id="card-list" class="card-list"></ol></div>
-          <div id="column-preview" inert aria-hidden="true" hidden></div>
-        </div>
-        <div id="card-tasks" aria-live="polite"></div>
-        <div id="card-editor" hidden>
-          <form id="card-form"><label id="card-question" for="card-input"></label><textarea id="card-input" rows="2" maxlength="20000" required></textarea>
-          <div class="editor-actions"><button id="cancel-input" class="plain-button" type="button" data-i18n="cancel">Cancel</button><button id="submit-card" class="primary-button" type="submit" data-i18n="sendShort">Send</button></div></form>
-        </div>
-        <footer class="column-navigation"><button id="parent-column" type="button" data-i18n="backOrigin">Drag right to return</button>
-          <button id="child-columns" type="button" data-i18n="pickBranch">Drag left to choose a branch</button></footer>
+      <section id="reader-reading" aria-label="Original">
+        <div id="reader-scroll" tabindex="0"><ol id="reader-sentences"></ol></div>
+      </section>
+      <section id="reader-chat" aria-label="DeepSeek conversation">
+        <header class="reader-chat-header"><h3>DeepSeek</h3><button id="reader-hide-chat" class="reader-icon" type="button" aria-label="Return to sentence"><span aria-hidden="true">×</span></button></header>
+        <div id="reader-messages" aria-label="Messages" role="log" tabindex="0"></div>
+        <div id="reader-chat-status" role="status" hidden></div>
+        <form id="reader-form" hidden>
+          <div class="reader-quote">
+            <button id="reader-quote-toggle" type="button" aria-controls="reader-quote-text" aria-expanded="false">Original sentence</button>
+            <div id="reader-quote-text" class="math-content"></div>
+          </div>
+          <div class="reader-composer">
+            <label for="reader-message" id="reader-prompt" class="sr-only">What is unclear in this sentence?</label>
+            <textarea id="reader-message" rows="2" placeholder="What is unclear in this sentence?" enterkeyhint="send"></textarea>
+            <button id="reader-send" class="reader-send" aria-label="Send" title="Send" type="submit" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m5 11 7-7 7 7M12 4v16"/></svg>
+            </button>
+          </div>
+        </form>
       </section>
     </div>
-  </dialog>
-  <dialog id="branch-menu" class="save-dialog branch-menu" aria-labelledby="branch-menu-title">
-    <header class="save-dialog-header"><h2 id="branch-menu-title" data-i18n="branches">Branches</h2><button id="close-branches" type="button" class="close-button" data-i18n-label="dismiss">×</button></header>
-    <div id="branch-targets"></div>
   </dialog>
   <dialog id="save-dialog" class="save-dialog" aria-labelledby="save-title">
     <header class="save-dialog-header"><h2 id="save-title" data-i18n="savedGames">Saved games</h2><button id="close-saves" data-i18n-label="closeSaves" class="close-button" type="button" aria-label="Close saved games">×</button></header>

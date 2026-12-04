@@ -159,6 +159,8 @@ class GameExportTests(unittest.TestCase):
         main_text = self.main.read_text()
         record_tex = r'\bib{fixture}{article}{author={Ada, Example},title={A synthetic note},date={2026}}'
         self.main.write_text(main_text.replace(r'\end{biblist}', record_tex + '\n' + r'\end{biblist}'))
+        setting = self.script / 'components' / 'setting.tex'
+        setting.write_text(setting.read_text() + '\nThe next convention is separate.\n')
         proof = self.script / 'components' / 'main-proof.tex'
         proof.write_text(proof.read_text() + r'Compare \cite{fixture}*{Lemma 1}.' + '\n')
         record, full = self.approve()

@@ -109,7 +109,7 @@ const frame = {
  hasAttribute(name){return name==='data-scroll-hint' && 'scrollHint' in this.dataset;},
 };
 const layoutContext = {
- document:{querySelectorAll:()=>[frame]}, requestAnimationFrame:fn=>fn(), t:key=>key,
+ readerGame:false, document:{querySelectorAll:()=>[frame]}, requestAnimationFrame:fn=>fn(), t:key=>key,
 };
 vm.createContext(layoutContext);
 vm.runInContext(source.slice(source.indexOf('  function updateFormulaEdges'),source.indexOf('  function renderMobileControls')), layoutContext);

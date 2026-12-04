@@ -25,7 +25,13 @@ snapshot. Correct a translation-only defect in the game translation.
    titles and prose. English technical terms may remain where clearer.
    Verify fidelity and coverage against the source. The exporter checks
    structural identity and command/formula anchors; the translator and game
-   producer check meaning.
+   producer check meaning. Translate in the same sentence order. When natural
+   Chinese punctuation differs, supply a `reading_alignment` object in the
+   translation JSON. Map affected level IDs to the exclusive character offsets
+   of each Chinese segment in that level’s uncommented TeX, including trailing
+   whitespace in the final segment. Count Unicode code points. Review the two
+   languages side by side. The exporter binds the resulting sentence index to
+   the game and checks its coverage and math and reference anchors.
 3. Use the project intake `verify-citations` output as `source-bindings.json`
    if the script cites PDFs. Bind each citation key to the exact version and
    all actual physical PDF page locations. Where applicable, register the
@@ -47,8 +53,8 @@ snapshot. Correct a translation-only defect in the game translation.
    ```
 
    Omit `--paper-metadata` for an unpublished project. Omit `--source-bindings`
-   when there are no external citations. The browser tutor uses
-   `deepseek-flash` for main and branch cards.
+   when there are no external citations. The browser uses
+   `deepseek-flash` for sentence-anchored conversations.
 
 ## Transcribe the reference PDFs
 
@@ -72,46 +78,34 @@ python3 "$SKILL/scripts/reference_ocr.py" "$REFERENCE/source.json" "$WORK/checke
 ```
 
 The exporter puts each transcript at `references/<citation-key>.md` in the
-game. The manifest verifies the file's bytes. The tutor receives short
-excerpts with physical page numbers and editions, using the branch topic,
-rewrite feedback, current card and active level to locate relevant text.
-The bibliography provides links and locators. If an excerpt does not
-establish a specific claim, the tutor reports the missing evidence.
+game. The manifest verifies the file's bytes. Each relevant excerpt retains the cited edition and physical page. The browser
+chooses excerpts from the selected sentence and the player's question. The
+bibliography provides links and locators.
 
 ## Check delivery locally
 
-Serve the exported directory on loopback and exercise the player-facing site, including under a repository subpath. Check the public paper’s original title, authors and exact version. Open the English map without a key, focus the next house, and verify that entering it opens AI Connection. Confirm that the official application link opens separately.
+Serve the export on loopback, including under a repository subpath. Confirm
+paper attribution and the map, Settings, focal zoom, drag and two-tap house
+entry. Check portrait layout at iPhone 15 dimensions and the desktop reading
+and conversation panes.
 
-Use a real DeepSeek key in the browser. Verify the key and generate an opening card and a branch goal. Confirm that requests use the designated model on DeepSeek’s official host, that the player’s account pays for usage, and that the key stays out of the site and progress files. Reload and check the connection and saved card tree. The opt-in WebKit check accepts an exported directory and reads `DEEPSEEK_API_KEY` from the local environment.
+Verify that each ✓ reveals the next complete sentence, including its formulas
+and references, and that the final ✓ completes the level. Check both languages,
+oversized formula scrolling, return from a reference, and reopening with saved
+progress. Exercise portable saves for the same snapshot and sentence index.
 
-```sh
-node skills/proof2game/scripts/check_live_tutor.js "$OUTPUT/game-site"
-```
+Tap ? on one sentence, send a question, reload, then ask about another sentence
+in the same level. Check that the conversation keeps the history and that the
+new user message carries the newly selected sentence. Test a failed request
+and retry, Chinese IME composition, and returning to the original card. Test
+source questions against the exact edition and page.
 
-Check the exported site in portrait, using iPhone 15 as the phone layout reference. Inspect the map with the browser controls visible and with reduced browser chrome. Verify the brand and Settings at the top corners and progress and Continue at the bottom corners. Open Settings and check language, saves and connection. Exercise the full-screen canvas, focal zoom, drag and two-tap house entry. Inspect Original and Card Canvas in both languages, including mixed prose and math, short inline formulas, local scrolling of oversized formulas, internal reference round trips and external citations.
-
-Check that explaining the manuscript's own rule does not send an unrelated
-excerpt. Then ask about a named definition or formula in a reference. Inspect
-the edition, physical page and excerpt sent to the tutor, and compare the
-generated card with the PDF. Exercise an absent locator. Check that confirming
-a branch answer produces a separate finish card and that confirming it returns
-to its origin.
-
-On the main line and a branch, confirm individual cards and check the successor below. Rewrite a leaf with attached branches. Test multiple topics from one card, nested branches, the ordered outgoing goal menu and the return to the exact origin after a branch finishes. Drag vertically through the current column and horizontally between columns. Test typed input and Chinese IME composition with the mobile keyboard visible.
-
-With Settings open, verify that its controls sit above the map and that
-tapping outside dismisses Settings without selecting a house or moving the
-map. Verify that the map responds again after dismissal.
-
-Check that × sits directly above → on the right and that ↻ sits to the left
-of ✓ at the bottom of a waiting leaf. Compare the baseline of an overflowing
-inline formula with plain text on the same line. Test a short
-horizontal drag that snaps back, a successful drag that follows the pointer
-before settling, and a formula drag that leaves the column in place.
-
-Complete a level from each supported entry, the main finish card and Original. After progressing to a later level, revisit the earlier level and delete a main card with the two-click ×. Verify exact subtree pruning, a waiting predecessor or a fresh main opening, temporary locking of subsequent levels and recovery of their existing records on recompletion. Deleting a branch goal returns to the origin and preserves independent branches.
-
-Exercise a failed generation, retained feedback, retry, a pending language switch, and a late result after deletion or restoration. Simulate credential rejection during a branch or rewrite request, replace and verify the key, and confirm a single eventual result. Verify card trees and confirmations across automatic, manual and portable saves, including load/import backup and recovery, delete/undo and rejection of old, invalid or mismatched saves. Record outcomes and distinguish real provider traffic, browser emulation and physical-device results.
+Use a real DeepSeek key in the browser to verify the connection and ask a
+question. Confirm that reading opens without a key, that requests go directly
+to DeepSeek and that the key stays out of site files and saves. Run
+`node skills/proof2game/scripts/check_live_tutor.js "$OUTPUT/game-site"`
+with a local `DEEPSEEK_API_KEY` for the opt-in provider check. Record which
+results used real traffic, browser emulation or a physical device.
 
 ## Publish the website
 

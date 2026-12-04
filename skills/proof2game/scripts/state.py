@@ -1393,7 +1393,8 @@ def verify_game_artifact(artifact, approval_path, approval):
         check_markdown(payload, pages)
         transcript_paths.add(name)
     require(manifest.get("files") == data and
-            data.keys() == {"game.json"} | package["snapshot_files"].keys() | transcript_paths,
+            data.keys() == ({"game.json", "reading-sentences.json"} if manifest["launch_mode"] == "browser"
+                            else {"game.json"}) | package["snapshot_files"].keys() | transcript_paths,
             "game website contains missing, changed or unexpected files")
     for name, expected in package["snapshot_files"].items():
         path = Path(name)
