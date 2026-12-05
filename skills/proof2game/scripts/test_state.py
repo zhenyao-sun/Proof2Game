@@ -1484,9 +1484,12 @@ class Ledger(unittest.TestCase):
         hidden = self.task.with_name("inaccessible-sender-task")
         self.task.rename(hidden)
 
-        destination = recipient / "independent-project"
+        alias = recipient / "workspace-alias"
+        alias.symlink_to(recipient.resolve(), target_is_directory=True)
+        destination = alias / "independent-project"
         receipt = project_package.import_project(archive, destination)
         restored = Path(receipt["task_directory"])
+        self.assertEqual(Path(receipt["project"]), destination.resolve())
         self.assertEqual(project_package.import_project(archive, destination), receipt)
         self.assertFalse(state.git(destination, "remote", "-v").stdout)
         before = state.transact(restored, {"op": "status"})["state"]

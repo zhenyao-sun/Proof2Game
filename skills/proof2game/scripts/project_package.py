@@ -146,7 +146,7 @@ def save_member(archive, name, source):
 def export_project(task, output, extra_refs=(), extra_files=()):
     task = intake.resolve_task_path(task)
     project = task.parent.parent
-    output = output.absolute()
+    output = output.parent.resolve() / output.name
     if output.suffix.lower() != ".zip" or output.resolve().is_relative_to(task):
         raise ValueError("Choose a new .zip path outside the task directory.")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -244,7 +244,7 @@ def summary(manifest, package_id):
 
 
 def import_project(archive_path, destination):
-    destination = destination.absolute()
+    destination = destination.parent.resolve() / destination.name
     destination.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(archive_path) as archive:
         manifest, package_id = archive_manifest(archive)
