@@ -30,7 +30,6 @@ const safePath = (relative, root=ROOT) => {
   if(fs.realpathSync(target)!==target) fail('Package files must not be symbolic links.');
   return target;
 };
-if(process.platform!=='darwin')fail('Proof2Game runs on macOS.');
 if(Number(process.versions.node.split('.')[0])<20)fail('Proof2Game requires Node.js 20 or later.');
 const json = target => JSON.parse(fs.readFileSync(target,'utf8'));
 const game = json(path.join(ROOT,'game.json'));
@@ -769,7 +768,7 @@ server.listen(port,'127.0.0.1',()=>{
   console.log(JSON.stringify(ready));
   process.send?.(ready);
   if(!args.includes('--no-open')){
-    const opener=['open',[origin]];
+    const opener=[process.platform==='darwin'?'open':'xdg-open',[origin]];
     const child=spawn(opener[0],opener[1],{stdio:'ignore',windowsHide:true});child.on('error',()=>console.log('Open '+origin+' in your browser.'));child.unref();
   }
 });

@@ -3,8 +3,10 @@ import argparse
 import fcntl
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import tempfile
 
 from intake import read_json, write_atomic, write_json
 
@@ -67,6 +69,65 @@ def metadata(data, pages, pdf_sha256, physical_pages=None):
     if physical_pages is not None:
         result.update(schema=2, physical_pages=physical_pages)
     return result
+
+
+def clip_metadata(data, pages, pdf_sha256, selected, selection, model, effort):
+    if (not isinstance(selection, dict) or set(selection) != {str(page) for page in selected}
+            or any(not isinstance(locators, list) or not locators
+                   or any(not isinstance(locator, str) or not locator.strip() for locator in locators)
+                   for locators in selection.values())):
+        raise ValueError('Describe the cited or necessary context fragments on each selected physical page.')
+    if not all(isinstance(value, str) and value.strip() for value in (model, effort)):
+        raise ValueError('Record the actual transcription model and reasoning effort.')
+    check_markdown(data, pages, selected)
+    return metadata(data, pages, pdf_sha256, selected) | {
+        'schema': 3, 'scope': 'cited-fragments', 'selection': selection,
+        'model': model, 'reasoning_effort': effort,
+    }
+
+
+def clip_worker(worker):
+    if not isinstance(worker, dict) or any(not isinstance(worker.get(key), str) or not worker[key].strip()
+                                           for key in ('session', 'model', 'effort', 'evidence')):
+        raise ValueError('Record the observed transcription worker session and configuration.')
+    model, effort = worker['model'], worker['effort']
+    if (model, effort) != (MODEL, EFFORT):
+        fallback = worker.get('model_fallback')
+        if not isinstance(fallback, dict) or any(not isinstance(fallback.get(key), str) or not fallback[key].strip()
+                                                 for key in ('failure', 'comparison')):
+            raise ValueError('Record the failed requested launch and the comparable visual transcription configuration.')
+    return model, effort
+
+
+def bind_clips(source_record, markdown, selection, worker, output):
+    row = read_json(source_record)
+    pdf = source_record.parent / (row.get('pdf_path') or row.get('pdf') or 'original.pdf')
+    payload = pdf.read_bytes()
+    pdf_sha256 = sha(payload)
+    if not payload.startswith(b'%PDF-') or pdf_sha256 != row.get('sha256'):
+        raise ValueError('The source record must match the exact original PDF.')
+    pages = row.get('pages', row.get('page_count'))
+    if not isinstance(selection, dict):
+        raise ValueError('Supply a map of physical pages to fragment locators.')
+    physical = pages_in_pdf(pages, [int(page) for page in selection])
+    data = markdown.read_bytes()
+    record = clip_metadata(data, pages, pdf_sha256, physical, selection, *clip_worker(worker))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.proof2game-clips-', dir=output.parent) as temporary:
+        staged = Path(temporary) / 'receipt.json'
+        write_json(staged, {'transcript': data.decode('utf-8'), 'record': record, 'worker': worker})
+        os.link(staged, output)
+    return record
+
+
+def read_clips(receipt, pages, pdf_sha256, selected):
+    value = read_json(Path(receipt))
+    data = value['transcript'].encode('utf-8')
+    record = clip_metadata(data, pages, pdf_sha256, selected, value['record']['selection'],
+                           *clip_worker(value['worker']))
+    if record != value['record']:
+        raise ValueError('Clip receipt differs from the selected fragments or the exact cited PDF.')
+    return record, data
 
 
 def checked_transcript(pdf, pages, pdf_sha256, *, excerpts=False):
@@ -141,10 +202,20 @@ def main():
     parser.add_argument('checked_markdown', type=Path, help='The completed Terra OCR transcript.')
     parser.add_argument('--pages', nargs='+', type=int, metavar='N',
                         help='Physical pages in this checked excerpt, in PDF order.')
+    parser.add_argument('--clips', type=Path, help='JSON map from physical page number to selected fragment locators.')
+    parser.add_argument('--worker', type=Path, help='Observed worker launch receipt for clip transcription.')
+    parser.add_argument('--receipt', type=Path, help='New output receipt for clip transcription.')
     args = parser.parse_args()
     try:
-        path, record = bind_transcript(args.source_record, args.checked_markdown, args.pages)
-    except (OSError, ValueError) as error:
+        if args.clips or args.worker or args.receipt:
+            if not (args.clips and args.worker and args.receipt) or args.pages:
+                parser.error('Fragment transcription needs --clips, --worker and --receipt together.')
+            path = args.receipt
+            record = bind_clips(args.source_record, args.checked_markdown, read_json(args.clips),
+                                read_json(args.worker), path)
+        else:
+            path, record = bind_transcript(args.source_record, args.checked_markdown, args.pages)
+    except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(2, str(error) + '\n')
     print(json.dumps(dict(file=str(path), **record), ensure_ascii=False))
 

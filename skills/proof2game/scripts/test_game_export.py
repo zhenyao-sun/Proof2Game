@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 import game_developer as game
 import manuscript
@@ -154,7 +154,7 @@ class GameExportTests(unittest.TestCase):
         self.assertEqual([level['owner'] for level in levels if level['type'] == 'convention'],
                          ['main', 'second', 'third'])
 
-    @unittest.skipUnless(sys.platform == 'darwin' and shutil.which('pdflatex'), 'Requires macOS with TeX')
+    @unittest.skipUnless(shutil.which('pdflatex'), 'Requires TeX')
     def test_public_site_preserves_script_attribution_and_cited_locations(self):
         main_text = self.main.read_text()
         record_tex = r'\bib{fixture}{article}{author={Ada, Example},title={A synthetic note},date={2026}}'
@@ -168,7 +168,7 @@ class GameExportTests(unittest.TestCase):
 
         article = self.root / 'reference.tex'
         article.write_text(
-            r'\documentclass{article}\begin{document}First page.\newpage Lemma 1.'
+            r'\documentclass{article}\begin{document}First page.\newpage Lemma 1. Unrelated on the cited page.'
             r'\newpage Unrelated page.\end{document}' + '\n'
         )
         subprocess.run(['pdflatex', '-no-shell-escape', '-halt-on-error', 'reference.tex'],
@@ -203,7 +203,7 @@ class GameExportTests(unittest.TestCase):
                      sha256=record['original_sha256'])
         bindings.write_text(json.dumps({'sources': [dict(good_source, doi='10.1234/abc'),
                                                       dict(good_source, citation_key='uncited')]}))
-        with self.assertRaisesRegex(game.Rejected, 'Missing checked reference transcription.*2'):
+        with self.assertRaisesRegex(game.Rejected, 'checked citation fragments.*2'):
             game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
         source_record = self.root / 'source.json'
         source_record.write_text(json.dumps(good_source))
@@ -215,13 +215,24 @@ class GameExportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Finish the draft'):
             game.reference_ocr.bind_transcript(source_record, draft)
         draft.write_text('<!-- page: 1 -->\nFirst page.\n\n<!-- page: 2 -->\n**Lemma 1.** The synthetic conclusion follows.\n'
+                         'Unrelated on the cited page.\n'
                          '\n<!-- page: 3 -->\nUnrelated page.\n')
         transcript, _ = game.reference_ocr.bind_transcript(source_record, draft)
         transcript.write_bytes(draft.read_bytes() + b'Modified.')
-        with self.assertRaisesRegex(game.Rejected, 'binding differs'):
-            game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
+        with self.assertRaisesRegex(ValueError, 'binding differs'):
+            game.reference_ocr.read_transcript(original, 3, good_source['sha256'], [2])
         game.reference_ocr.bind_transcript(source_record, draft)
-        page_result = game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
+        with self.assertRaisesRegex(game.Rejected, 'checked citation fragments.*2'):
+            game.export(self.main, site, source_bindings=bindings, translation=translation, paper=paper)
+        excerpt = self.root / 'excerpt.md'
+        excerpt.write_text('<!-- page: 2 -->\n**Lemma 1.** The synthetic conclusion follows.\n')
+        receipt = self.root / 'clip-receipt.json'
+        worker = {'session': 'test-visual-worker', 'model': 'gpt-6.1-terra', 'effort': 'high',
+                  'evidence': 'Synthetic observed session'}
+        clips = game.reference_ocr.bind_clips(source_record, excerpt, {'2': ['Lemma 1 statement']}, worker, receipt)
+        plan = {'fixture': {'clip_receipt': receipt}}
+        page_result = game.export(self.main, site, source_bindings=bindings, translation=translation,
+                                  paper=paper, reference_pages=plan)
         self.assertEqual(page_result['approval_snapshot_digest'], record['snapshot_digest'])
         public_game = json.loads((site / 'game.json').read_bytes())
         self.assertEqual((public_game['model'], public_game['reasoning_effort']), ('deepseek-flash', 'medium'))
@@ -237,8 +248,9 @@ class GameExportTests(unittest.TestCase):
         self.assertIn(b'<!-- page: 2 -->', packaged)
         self.assertNotIn(b'First page.', packaged)
         self.assertNotIn(b'Unrelated page.', packaged)
+        self.assertNotIn(b'Unrelated on the cited page.', packaged)
         self.assertEqual(public_game['reference_texts'], {'fixture': dict(
-            game.reference_ocr.metadata(packaged, 3, good_source['sha256'], [2]), file='references/fixture.md')})
+            clips, file='references/fixture.md')})
         self.assertFalse((site / 'references/uncited.md').exists())
         self.assertFalse(any(site.rglob('*.pdf')))
         self.assertFalse((site / 'sources.json').exists())
@@ -261,16 +273,32 @@ class GameExportTests(unittest.TestCase):
             data = (site / name).read_bytes()
             self.assertEqual(entry, {'size': len(data), 'sha256': game.sha(data)})
         self.assertEqual(verify_game_artifact(site, self.approval.resolve(), record), page_result['artifact_sha256'])
+        archive = self.root / 'site.zip'
+        zipped = game.package_website(site, archive)
+        self.assertEqual(zipped['artifact_sha256'], page_result['artifact_sha256'])
+        with ZipFile(archive) as packaged_site:
+            self.assertEqual(set(packaged_site.namelist()), set(game.site_inventory(site)))
+            self.assertEqual(packaged_site.read('references/fixture.md'), packaged)
+            self.assertNotIn(b'test-visual-worker', packaged_site.read('game.json'))
 
-        excerpt = self.root / 'excerpt.md'
         excerpt.write_bytes(b'<!-- page: 1 -->\nContext checked from the image.\n')
         cached, _ = game.reference_ocr.bind_transcript(source_record, excerpt, [1])
         self.assertEqual(transcript.read_bytes(), draft.read_bytes())
         self.assertNotEqual(cached, transcript)
         restricted = self.root / 'restricted-site'
+        fallback_worker = worker | {'model': 'synthetic-visual-alternative', 'effort': 'medium'}
+        context_receipt = self.root / 'context-receipt.json'
+        with self.assertRaisesRegex(ValueError, 'failed requested launch'):
+            game.reference_ocr.bind_clips(source_record, excerpt, {'1': ['Context fragment']},
+                                          fallback_worker, context_receipt)
+        fallback_worker['model_fallback'] = {'failure': 'Synthetic launch rejected the requested model',
+                                            'comparison': 'Comparable synthetic visual profile'}
+        game.reference_ocr.bind_clips(source_record, excerpt, {'1': ['Context fragment']},
+                                      fallback_worker, context_receipt)
         plan = {'fixture': {'context_pages': [1], 'link_only_pages': [2]}}
         restricted_result = game.export(self.main, restricted, source_bindings=bindings, translation=translation,
-                                        paper=paper, reference_pages=plan)
+                                        paper=paper, reference_pages={
+                                            'fixture': plan['fixture'] | {'clip_receipt': context_receipt}})
         restricted_game = json.loads((restricted / 'game.json').read_bytes())
         self.assertEqual(restricted_game['id'], public_game['id'])
         self.assertEqual(restricted_game['reference_page_plans'], plan)

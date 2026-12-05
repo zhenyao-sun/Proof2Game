@@ -11,5 +11,6 @@
   "writer": {"model": "gpt-6.2-sol", "reasoning_effort": "ultra"},
   "paper_writer": {"model": "gpt-6.2-astra", "reasoning_effort": "ultra"},
   "translator": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
+  "reference_transcriber": {"model": "gpt-6.1-terra", "reasoning_effort": "high"},
   "tutor": {"model": "deepseek-flash", "reasoning_effort": "medium"}
 }

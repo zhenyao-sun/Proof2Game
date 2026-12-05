@@ -43,6 +43,7 @@ export function referencePages(game, manifest, files) {
   const index = new Map();
   const texts = game.reference_texts ?? {};
   const plans = game.reference_page_plans;
+  const fragments = game.reference_transcription === 'cited-fragments';
   const packed = Object.keys(manifest.files).filter(name=>name.startsWith('references/'));
   // Existing games did not distribute reference transcriptions.
   if (plans === undefined && game.reference_texts === undefined && packed.length === 0) return index;
@@ -68,9 +69,16 @@ export function referencePages(game, manifest, files) {
       if (Object.hasOwn(texts,key) || Object.hasOwn(files,file)) throw new Error('Link-only reference has text: '+key);
       continue;
     }
-    if (!Object.hasOwn(texts,key) || !entry || entry.file !== file ||
-        entry.schema !== (selected ? 2 : 1) || entry.method !== 'visual-page-images' ||
-        entry.model !== 'gpt-6.1-terra' || entry.reasoning_effort !== 'high' ||
+    const validWorker = fragments ? entry?.schema === 3 && entry.scope === 'cited-fragments' &&
+      typeof entry.model === 'string' && entry.model.trim() &&
+      typeof entry.reasoning_effort === 'string' && entry.reasoning_effort.trim() &&
+      entry.selection && Object.keys(entry.selection).length === selected?.length &&
+      selected.every(page=>Array.isArray(entry.selection[page]) && entry.selection[page].length &&
+        entry.selection[page].every(label=>typeof label === 'string' && label.trim())) :
+      entry?.schema === (selected ? 2 : 1) && entry.model === 'gpt-6.1-terra' &&
+      entry.reasoning_effort === 'high';
+    if (!Object.hasOwn(texts,key) || !entry || entry.file !== file || !validWorker ||
+        entry.method !== 'visual-page-images' ||
         entry.pages !== ref.pages || (selected && (!Array.isArray(entry.physical_pages) ||
           entry.physical_pages.length !== selected.length ||
           selected.some((page,i)=>page !== entry.physical_pages[i]))) ||

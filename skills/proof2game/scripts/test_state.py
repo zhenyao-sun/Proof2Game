@@ -8,9 +8,11 @@ import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import game_developer
 import intake
+import project_package
 import review_dispatch
 import state
 from test_intake import make_pdf, source_data
@@ -1440,6 +1442,87 @@ class Ledger(unittest.TestCase):
         self.data = state.transact(current, {"op": "checkpoint", "expected_revision": actual["state"]["revision"]})
         self.assertEqual(self.data["state"]["checkpoints"][0]["commit"], checkpoint)
         self.assertFalse(current.exists())
+
+    def test_cloud_fallback_requires_failed_launch_and_retains_session_across_gates(self):
+        self.init(host="codex-cloud")
+        self.change("advance")
+        first = self.action(component="main")
+        bind = {"token": first["token"], "snapshot_digest": first["snapshot_digest"],
+                "session": "cloud-alternative", "model": "available-test-model", "effort": "medium",
+                "evidence": "Synthetic observed Cloud session"}
+        with self.assertRaisesRegex(state.Rejected, "failed requested launch"):
+            self.change("bind", **bind)
+        self.change("bind", **bind, model_fallback={"failure": "Synthetic host rejected requested model",
+                                                  "comparison": "Comparable synthetic capability and cost"})
+        self.result(self.action(component="main"), "pass")
+        next_gate = self.action(component="main")
+        self.assertEqual((next_gate["identity"]["session"], next_gate["model"], next_gate["effort"]),
+                         (bind["session"], bind["model"], bind["effort"]))
+        self.assertEqual(self.data["state"]["models"]["reviewer"], [first["model"], first["effort"]])
+        self.assertEqual(len([row for row in self.data["state"]["history"]
+                              if row["kind"] == "cloud-model-fallback"]), 1)
+
+    def test_private_project_zip_recovers_in_an_independent_checkout(self):
+        self.init(host="codex-cloud")
+        self.change("advance")
+        self.pass_component("setting")
+        self.result(self.action(component="main"), "pass")
+        old = self.data["state"]
+        old_bytes = (self.task / state.STATE_FILE).read_bytes()
+        (self.task / ".env").write_text("EXCLUDED=synthetic test value")
+        sibling = self.task.with_name("other-target")
+        sibling.mkdir()
+        (sibling / "other.md").write_text("Other target")
+        other = tempfile.TemporaryDirectory(prefix="proof2game-recipient-")
+        self.addCleanup(other.cleanup)
+        recipient = Path(other.name)
+        archive = recipient / "project.zip"
+        packaged = project_package.export_project(self.task, archive)
+        self.assertTrue(all("other-target" not in name and ".git" not in name and ".env" not in name
+                            for name in packaged["checkpoint"]["files"]))
+        self.assertEqual((self.task / state.STATE_FILE).read_bytes(), old_bytes)
+        hidden = self.task.with_name("inaccessible-sender-task")
+        self.task.rename(hidden)
+
+        destination = recipient / "independent-project"
+        receipt = project_package.import_project(archive, destination)
+        restored = Path(receipt["task_directory"])
+        self.assertEqual(project_package.import_project(archive, destination), receipt)
+        self.assertFalse(state.git(destination, "remote", "-v").stdout)
+        before = state.transact(restored, {"op": "status"})["state"]
+        self.assertEqual(before, old)
+        with self.assertRaisesRegex(state.Rejected, "adopt-package"):
+            state.transact(restored, {"op": "advance", "expected_revision": before["revision"]})
+        resumed = state.transact(restored, {
+            "op": "adopt-package", "expected_revision": before["revision"], "tool_release": "new-test-release",
+            "confirmation": "Synthetic receiving user requested continuation",
+            "coordinator": {"session": "recipient-test-session", "model": "observed-main", "effort": "medium",
+                            "evidence": "Synthetic receiving host metadata"},
+            "goal_fallback": {"reason": "unavailable", "evidence": "Synthetic receiving host has no Goal"},
+        })["state"]
+        self.assertIsNone(resumed["goal"])
+        self.assertEqual(resumed["history"][-2]["previous_goal"], old["goal"])
+        self.assertEqual(resumed["counters"], old["counters"])
+        self.assertEqual(resumed["round"]["reviews"]["setting"], old["round"]["reviews"]["setting"])
+        self.assertEqual(resumed["round"]["reviews"]["main"]["gate_position"], 0)
+        self.assertTrue(all(action["identity"] is None for action in resumed["actions"].values()))
+        checkpoint = old["checkpoints"][0]
+        self.assertNotEqual(state.git(destination, "cat-file", "-e", checkpoint["commit"], okay=True).returncode, 0)
+        self.assertEqual(state.checkpoint_contents(restored, checkpoint, "main.tex"),
+                         (restored / "main.tex").read_bytes())
+        self.assertEqual((hidden / state.STATE_FILE).read_bytes(), old_bytes)
+
+        tampered = recipient / "tampered.zip"
+        with ZipFile(archive) as saved, ZipFile(tampered, "w") as modified:
+            for name in saved.namelist():
+                data = saved.read(name)
+                if name.endswith("/main.tex"):
+                    data = b"X" + data[1:]
+                modified.writestr(name, data)
+        broken = recipient / "broken-project"
+        with self.assertRaisesRegex(ValueError, "member hash differs"):
+            project_package.import_project(tampered, broken)
+        self.assertFalse(broken.exists())
 
     def test_edit_during_compile_is_never_overwritten(self):
         self.init(kind="public")

@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
-const {execFileSync} = require('node:child_process');
+const {execFileSync, spawnSync} = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
@@ -50,7 +50,7 @@ finally:
 `;
 
 test('a real Pages export opens directly and restores browser progress', {
-  skip: process.platform !== 'darwin', timeout: 60000
+  skip: spawnSync('pdflatex',['--version']).status !== 0, timeout: 60000
 }, async t => {
   const {pathToFileURL}=require('node:url');
   const {loadBrowserGame}=await import(pathToFileURL(path.join(__dirname,'../assets/game-runtime/reader-engine.mjs')));

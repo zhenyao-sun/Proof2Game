@@ -264,12 +264,13 @@ def run_latex(source, main, build, engine):
 
 
 def check_local_resources(source, build, main):
-    path = subprocess.run(
-        ["kpsewhich", "-var-value=TEXMFROOT"], check=True, capture_output=True, text=True
-    ).stdout.strip()
-    require(path and Path(path).is_absolute(), "Cannot locate the system TeX distribution.")
-    system = Path(path).resolve(strict=True)
-    require(system != Path("/") and system.is_dir(), "Cannot identify a bounded system TeX installation.")
+    systems = set()
+    for variable in ("TEXMFROOT", "TEXMFDIST", "TEXMFSYSVAR", "TEXMFSYSCONFIG", "TEXMFDEBIAN"):
+        value = subprocess.run(["kpsewhich", "-var-value=" + variable], check=False,
+                               capture_output=True, text=True).stdout.strip()
+        if Path(value).is_absolute() and (root := Path(value).resolve()).is_dir() and root != Path("/"):
+            systems.add(root)
+    require(systems, "Cannot identify a bounded system TeX installation.")
     recorder = (build / Path(main).with_suffix(".fls")).read_text(encoding="utf-8", errors="replace")
     inputs = {line[6:] for line in recorder.splitlines() if line.startswith("INPUT ")}
     # The TeX recorder omits dependencies opened by BibTeX and Biber.
@@ -277,7 +278,7 @@ def check_local_resources(source, build, main):
     inputs.update(re.findall(r'^  "([^"\n]+)" -?\d+(?:\.\d+)? -?\d+ ', database, re.MULTILINE))
     for name in sorted(inputs):
         path = (source / name).resolve()
-        require(any(path.is_relative_to(root) for root in (source, build, system)),
+        require(any(path.is_relative_to(root) for root in (source, build, *systems)),
                 f"Copy the dependencies of the Writer source locally. External input: {path}")
 
 

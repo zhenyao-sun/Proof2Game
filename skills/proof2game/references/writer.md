@@ -23,7 +23,7 @@ Give Writer the complete inputs, feedback and user requirements applicable to it
 
 ## Complete paper
 
-For a user's unpublished project, start a fresh, independent session with `gpt-6.2-astra / ultra` after the game script is fully verified. Use the same model and effort for the first paper and each revision. Check the actual session and configuration.
+For a user's unpublished project, start a fresh, independent session after the game script is fully verified. The specified launch configuration is `gpt-6.2-astra / ultra` for the first paper and each revision. In Cloud, [actually try that configuration and record any verified substitute](workers.md#launch-models-in-codex-cloud). Check the actual session and configuration.
 
 Give the session the task, a fresh output workspace, the complete verified game-script materials, and all available feedback, including the author's preferences as expressed. Tell the Writer that the script has passed verification. Use the [retained paper input](state.md#delivery) for the script binding in the ledger and the build commands. For the first paper, leave the original project manuscript out of the materials. For a revision, include the exact user-designated draft and identify it as the manuscript to revise. Keep the game script and verification state read-only.
 

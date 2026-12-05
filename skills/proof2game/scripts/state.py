@@ -26,6 +26,7 @@ EXTERNAL_THEOREM_GATE = manuscript.EXTERNAL_THEOREM_GATE
 THEOREM_DEFECTS = ("counterexample", "proof-error")
 STATE_FILE = "state.json"
 JOURNAL_FILE = "state.pending.json"
+PACKAGE_RECEIPT = ".proof2game-import.json"
 SCRIPT_SUFFIXES = {
     ".tex", ".sty", ".cls", ".def", ".cfg", ".clo", ".bib", ".bst", ".png", ".jpg",
     ".jpeg", ".svg", ".eps", ".pdf", ".ttf", ".otf", ".csv", ".dat", ".tikz",
@@ -171,10 +172,12 @@ def entry_fields(target, request, models, *, preparing=False):
         require(role != "paper_writer" or value == models[role], "the unpublished paper Writer model and effort are fixed")
         models[role] = [evidence(value[0]), evidence(value[1])]
     goal, fallback = goal_tracking(request, required=entry != "refactor" and not preparing)
-    fields = {"entry": entry, "goal": goal, "goal_fallback": fallback, "goal_complete": None,
+    host = request.get("host", "macos")
+    require(host in ("macos", "codex-cloud"), "unknown authoring host")
+    fields = {"entry": entry, "host": host, "goal": goal, "goal_fallback": fallback, "goal_complete": None,
               "coordinator": coordinator, "tool_release": evidence(request.get("tool_release")), "models": models}
     if entry != "refactor":
-        check_identity(coordinator, models["coordinator"])
+        check_coordinator(coordinator, models["coordinator"], host)
         fields.update(scope=confirmed_scope(request), delivery_requests=delivery_requests(target, request),
                       verification=None)
     return fields
@@ -222,6 +225,15 @@ def check_identity(identity, config):
     return evidence(identity.get("session"))
 
 
+def check_coordinator(identity, config, host):
+    if host == "codex-cloud":
+        require(isinstance(identity, dict), "real coordinator identity required")
+        # The active chat already has a model. Its observed configuration is
+        # recorded independently of the desired profile for a new session.
+        config = [evidence(identity.get(key), field=key) for key in ("model", "effort")]
+    return check_identity(identity, config)
+
+
 def record(state, kind, **details):
     state["history"].append({"kind": kind, **details})
 
@@ -248,6 +260,8 @@ def live_digest(state):
 def role_action(state, role, **context):
     token = uuid.uuid4().hex
     model, effort = state["models"][role]
+    if identity := context.get("identity"):
+        model, effort = identity["model"], identity["effort"]
     state["actions"][token] = {
         "token": token, "role": role, "snapshot_digest": live_digest(state),
         "model": model, "effort": effort, "tool_release": state["tool_release"],
@@ -501,7 +515,21 @@ def bind(state, request):
     action = get_action(state, request)
     require(not action["identity"] and not action["waiting"], "action already bound or waiting")
     identity = {field: request.get(field) for field in ("session", "model", "effort", "evidence")}
-    session = check_identity(identity, [action["model"], action["effort"]])
+    requested = [action["model"], action["effort"]]
+    config = [identity["model"], identity["effort"]]
+    if config != requested and state.get("host") == "codex-cloud":
+        fallback = request.get("model_fallback")
+        require(isinstance(fallback, dict), "record the failed requested launch and the comparable Cloud substitute")
+        failure = evidence(fallback.get("failure"), field="actual requested launch failure")
+        comparison = evidence(fallback.get("comparison"), field="comparable capability and cost")
+        config = [evidence(value) for value in config]
+        record(state, "cloud-model-fallback", token=action["token"], role=action["role"],
+               requested=requested, actual=config, session=identity["session"],
+               failure=failure, comparison=comparison)
+        action.update(model=config[0], effort=config[1])
+    else:
+        config = requested
+    session = check_identity(identity, config)
     require(session not in state["used_sessions"] and session != (state["coordinator"] or {}).get("session"),
             "a fresh independent host session is required")
     state["used_sessions"][session] = {"role": action["role"], "component": action.get("component")}
@@ -1102,7 +1130,8 @@ def ensure_checkpoint(task, state):
     baseline["external_theorem_results"] = copy.deepcopy(state.get("external_theorem_results", {}))
     baseline["statement_expression_policy"] = state.get("statement_expression_policy", 0)
     same = next((entry for entry in reversed(state["checkpoints"]) if entry["files"] == files and entry["branch"] == branch
-                 and entry["baseline"] == baseline), None)
+                 and entry["baseline"] == baseline
+                 and not git(root, "cat-file", "-e", entry["commit"] + "^{commit}", okay=True).returncode), None)
     if same:
         return same
     pathspec = [str((task / path).relative_to(root)) for path in files]
@@ -1239,19 +1268,27 @@ def resume_fixer(state):
                 cutoff=state["target"].get("cutoff"), identity=current["fixer_identity"])
 
 
+def checkpoint_contents(task, checkpoint, name):
+    expected = checkpoint["files"][name]
+    require(re.fullmatch(r"[0-9a-f]{64}", expected), "invalid checkpoint resource hash")
+    portable = confined(task, f"checkpoints/blobs/{expected}")
+    if portable.is_file():
+        payload = portable.read_bytes()
+    else:
+        root, branch = repository(task)
+        require(checkpoint["branch"] == branch, "rollback requires the recorded project work branch")
+        relative = str(confined(task, name).relative_to(root))
+        payload = git(root, "show", f"{checkpoint['commit']}:{relative}").stdout
+    require(expected == hashlib.sha256(payload).hexdigest(), f"checkpoint resource mismatch: {name}")
+    return payload
+
+
 def rollback(task, state, request):
     require(state["phase"] == "rollback" and state["attempt"], "no failed route attempt pending")
     attempt = state["attempt"]
     checkpoint = next(entry for entry in reversed(state["checkpoints"]) if entry["commit"] == attempt["checkpoint"]
                       and entry["baseline"] == attempt["baseline"])
-    root, branch = repository(task)
-    require(checkpoint["branch"] == branch, "rollback requires the recorded project work branch")
-    writes = {}
-    for name, expected in checkpoint["files"].items():
-        relative = str((task / name).relative_to(root))
-        data = git(root, "show", f"{checkpoint['commit']}:{relative}").stdout
-        require(expected == hashlib.sha256(data).hexdigest(), f"checkpoint resource mismatch: {name}")
-        writes[name] = data
+    writes = {name: checkpoint_contents(task, checkpoint, name) for name in checkpoint["files"]}
     for name in live_files(task, state["target"]).keys() - writes.keys():
         writes[name] = None
     record(state, "route-resolution", attempt=attempt, decision="rollback",
@@ -1496,14 +1533,14 @@ def open_requested_deliveries(task, state):
 
 def verify_game_artifact(artifact, approval_path, approval):
     from game_developer import site_digest, site_inventory, browser_assets
-    from reference_ocr import check_markdown, export_pages, metadata
+    from reference_ocr import check_markdown, clip_metadata, export_pages, metadata
 
     require(artifact.is_dir(), "game must be the checked website directory")
     inventory = site_inventory(artifact)
     require((artifact / "proof2game.json").is_file(), "game website is missing launch files")
     manifest = read_json(artifact / "proof2game.json")
     if manifest.get("launch_mode") == "browser":
-        runtime = browser_assets()
+        runtime = browser_assets(manifest.get("connector"))
         assets = set(runtime) | {"proof2game.json"}
         require(all((artifact / name).is_file() and (artifact / name).read_bytes() == payload
                     for name, payload in runtime.items()), "browser runtime is missing or changed")
@@ -1527,6 +1564,8 @@ def verify_game_artifact(artifact, approval_path, approval):
             "game website must bind the launch page's paper attribution")
     data = {name: entry for name, entry in inventory.items() if name not in assets}
     transcripts = package.get("reference_texts", {})
+    transcript_scope = package.get("reference_transcription")
+    require(transcript_scope in (None, "cited-fragments"), "unknown reference transcription format")
     refs = {ref["key"]: ref for ref in package.get("references", [])}
     plans = package.get("reference_page_plans")
     expected = {}
@@ -1558,10 +1597,15 @@ def verify_game_artifact(artifact, approval_path, approval):
         original = entry.get("pdf_sha256", "")
         pages = refs[key]["pages"]
         payload = (artifact / name).read_bytes()
+        if transcript_scope == "cited-fragments":
+            record = clip_metadata(payload, pages, original, expected[key], entry.get("selection"),
+                                   entry.get("model"), entry.get("reasoning_effort"))
+        else:
+            record = metadata(payload, pages, original, expected[key])
+            check_markdown(payload, pages, expected[key])
         require(isinstance(original, str) and re.fullmatch(r"[a-f0-9]{64}", original)
-                and entry == dict(metadata(payload, pages, original, expected[key]), file=name),
+                and entry == dict(record, file=name),
                 f"unverified reference transcription: {key}")
-        check_markdown(payload, pages, expected[key])
         transcript_paths.add(name)
     require(manifest.get("files") == data and
             data.keys() == ({"game.json", "reading-sentences.json"} if manifest["launch_mode"] == "browser"
@@ -1580,9 +1624,13 @@ def verify_game_artifact(artifact, approval_path, approval):
     return site_digest(inventory)
 
 
-def checked_artifact_digest(kind, artifact, approval_path, approval):
+def checked_artifact_digest(kind, artifact):
     if kind == "game" and artifact.is_dir():
-        return verify_game_artifact(artifact, approval_path, approval)
+        from game_developer import site_digest, site_inventory
+
+        # The artifact's byte inventory was verified when the checked receipt
+        # was made. A release update can change the current browser runtime.
+        return site_digest(site_inventory(artifact))
     return file_digest(artifact)
 
 
@@ -1660,7 +1708,7 @@ def deliverable(task, state, request):
     elif status == "delivered":
         require(product["status"] == "checked", "check the artifact before delivering it")
         artifact = confined(task, product["artifact"])
-        actual = checked_artifact_digest(kind, artifact, approval_path, approval)
+        actual = checked_artifact_digest(kind, artifact)
         require(actual == product["sha256"], "checked artifact changed before delivery")
         if kind == "paper":
             verify_writer_artifact(kind, artifact, approval_path, delivery, task)
@@ -1864,6 +1912,55 @@ def takeover(state, request):
     state["goal"] = goal
     state["goal_fallback"] = fallback
     state["coordinator"] = coordinator
+
+
+def adopt_package(state, request, receipt):
+    require(receipt and state.get("package_id") != receipt["package_id"]
+            and state["revision"] == receipt["ledger_revision"],
+            "adoption requires the untouched imported ledger in a new workspace")
+    confirmation = evidence(request.get("confirmation"))
+    selected = evidence(request.get("tool_release"))
+    coordinator = request.get("coordinator")
+    session = check_coordinator(coordinator, state["models"]["coordinator"], "codex-cloud")
+    require(session != (state["coordinator"] or {}).get("session"), "use the receiving coordinator session")
+    phase = (state.get("pause") or {}).get("resume", state["phase"])
+    ended = state.get("verification") or (not state.get("scope") and phase in ("complete", "delivery"))
+    goal, fallback = goal_tracking(request, required=state["entry"] != "refactor" and not ended)
+    require(not ended or (goal is None and fallback is None),
+            "a concluded verification needs no replacement Goal")
+    require(not goal or goal["id"] != (state.get("goal") or {}).get("id"),
+            "the receiving chat needs its own Goal")
+    record(state, "package-adopted", package_id=receipt["package_id"], confirmation=confirmation,
+           previous_goal=state["goal"], previous_goal_complete=state.get("goal_complete"),
+           previous_goal_fallback=state.get("goal_fallback"), previous_coordinator=state["coordinator"],
+           previous_sessions=state["used_sessions"],
+           previous_release=state["tool_release"], tool_release=selected, goal=goal,
+           goal_fallback=fallback, coordinator=coordinator)
+    state.update(package_id=receipt["package_id"], host="codex-cloud", coordinator=coordinator,
+                 goal=goal, goal_fallback=fallback, goal_complete=None, tool_release=selected, used_sessions={})
+
+    # No imported session is live in the recipient account. Keep completed
+    # receipts, and use the usual replacement rules for unfinished roles.
+    pause_record = state.get("pause")
+    if pause_record:
+        state["phase"] = pause_record["resume"]
+    if current := state["round"]:
+        if identity := current.pop("fixer_identity", None):
+            record(state, "imported-fixer-session", identity=identity, round=current["id"])
+            current["fixer_identity"] = None
+    for token in list(state["actions"]):
+        action = state["actions"].get(token)
+        if action and action["identity"]:
+            replace(state, {"token": token, "snapshot_digest": action["snapshot_digest"],
+                            "session": action["identity"]["session"],
+                            "evidence": "Imported cross-account project copy; use a new role session."})
+    for action in state["actions"].values():
+        action["tool_release"] = selected
+    if pause_record and pause_record["kind"] != "user":
+        pause_record["resume"] = state["phase"]
+        state["phase"] = "paused"
+    elif pause_record:
+        state["pause"] = None
 
 
 def start_entry(task, state, request):
@@ -2167,7 +2264,7 @@ def compact_display(result):
     summary["round"] = {"id": ledger["round"]["id"]} if ledger.get("round") else None
     summary["snapshot"] = ({key: ledger["snapshot"][key] for key in ("snapshot_digest", "cone")}
                            if ledger["snapshot"] else None)
-    for key in ("scope", "goal", "goal_fallback", "goal_complete", "delivery_requests"):
+    for key in ("host", "scope", "goal", "goal_fallback", "goal_complete", "delivery_requests"):
         if key in ledger:
             summary[key] = ledger[key]
     if verification := ledger.get("verification"):
@@ -2206,6 +2303,22 @@ def transact(task, request):
             return display(state)
         require(state["schema"] == 1, "unsupported state schema")
         require(request.get("expected_revision") == state["revision"], "stale ledger revision; reload status")
+        receipt_path = task.parent.parent / PACKAGE_RECEIPT
+        receipt = read_json(receipt_path) if receipt_path.is_file() else None
+        needs_adoption = (receipt and receipt.get("task_id") == task.name
+                          and receipt["ledger_revision"] is not None
+                          and receipt["package_id"] != state.get("package_id"))
+        require(not needs_adoption or op == "adopt-package",
+                "bind the receiving chat with adopt-package before continuing")
+        if op == "adopt-package":
+            require(needs_adoption and target == state["target"], "no matching imported checkpoint to adopt")
+            if state["snapshot"]:
+                require(parse_script(task / "main.tex", state)[0]["snapshot_digest"] == live_digest(state),
+                        "the imported script changed before adoption")
+            adopt_package(state, request, receipt)
+            state["revision"] += 1
+            atomic_write(path, json_bytes(state))
+            return display(state)
         if state["snapshot"] is None:
             require(target == state["target"], "target changed during verification setup")
             if op == "init" and state["phase"] == "setup":

@@ -9,7 +9,11 @@ permissions:
 
 jobs:
   test:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,18 +22,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install local document tools
+      - name: Install macOS document tools
+        if: runner.os == 'macOS'
         run: |
           brew install poppler pandoc
           brew install --cask basictex
           sudo /Library/TeX/texbin/tlmgr update --self
           sudo /Library/TeX/texbin/tlmgr install amsrefs geometry latexdiff latexmk mathtools
           printf '%s\n' /Library/TeX/texbin >> "$GITHUB_PATH"
+      - name: Install Linux document tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils pandoc latexmk latexdiff \
+            texlive-latex-extra texlive-fonts-recommended texlive-publishers
       - run: python3 -m pip install "PyMuPDF>=1.24.11,<2"
       - name: Install browsers for the exported game
         run: |
           npm install --prefix "$RUNNER_TEMP/browser-check" --no-package-lock --no-audit --no-fund playwright@1.62.1
-          "$RUNNER_TEMP/browser-check/node_modules/.bin/playwright" install chromium webkit
+          if [ "$RUNNER_OS" = Linux ]; then
+            "$RUNNER_TEMP/browser-check/node_modules/.bin/playwright" install --with-deps chromium webkit
+          else
+            "$RUNNER_TEMP/browser-check/node_modules/.bin/playwright" install chromium webkit
+          fi
       - run: python3 -m unittest discover -s skills/proof2game/scripts
         env:
           PROOF2GAME_CHECK_BROWSERS: '1'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export a verified game script as a bilingual browser game from macOS."""
+"""Export a verified game script as a portable bilingual browser game."""
 import argparse
 from datetime import date
 import hashlib
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import quote, unquote, urlsplit
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import manuscript
 import reading
@@ -343,14 +344,24 @@ def source_references(files, source_bindings=None, references_dir=None, cutoff=N
         if require_transcripts:
             try:
                 cited = sorted({page for location in locations for page in location['physical_pages']})
-                context, link_only, selected = reference_ocr.export_pages(pages, cited, plans.get(key))
+                plan = plans.get(key, {})
+                if not isinstance(plan, dict):
+                    raise ValueError('Each reference plan must be an object.')
+                clip_receipt = plan.get('clip_receipt')
+                context, link_only, selected = reference_ocr.export_pages(
+                    pages, cited, {name: value for name, value in plan.items() if name != 'clip_receipt'})
                 reference['page_plan'] = dict(context_pages=context, link_only_pages=link_only)
                 if selected:
-                    transcript, payload = reference_ocr.read_transcript(source, pages, digest, selected)
+                    if not isinstance(clip_receipt, (str, Path)) or not clip_receipt:
+                        raise ValueError('Bind the checked citation fragments for physical pages '
+                                         + ', '.join(map(str, selected)) + ' and provide clip_receipt.')
+                    transcript, payload = reference_ocr.read_clips(clip_receipt, pages, digest, selected)
                     markdown = 'references/' + key + '.md'
                     reference['transcript'] = dict(transcript, file=markdown)
                     bundled[markdown] = payload
-            except (ValueError, OSError) as exc:
+                elif clip_receipt:
+                    raise ValueError('A link-only reference needs no clip receipt.')
+            except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
                 raise Rejected(f'Reference {key}: {exc}') from exc
         references.append(reference)
         bundled[file] = data
@@ -599,6 +610,7 @@ def make_game(main, approval=None, source_bindings=None, references_dir=None,
         game['reference_texts'] = reference_texts
     if require_transcripts:
         game['reference_page_plans'] = page_plans
+        game['reference_transcription'] = 'cited-fragments'
     return game, files, reference_files
 
 
@@ -665,11 +677,14 @@ def site_digest(inventory):
     return sha(canonical(inventory))
 
 
-def browser_assets():
+def browser_assets(release=None):
     runtime = Path(__file__).resolve().parents[1] / 'assets/game-runtime'
     assets = {name: (runtime / name).read_bytes() for name in BROWSER_FILES}
     assets['index.html'] = (runtime / 'browser.html').read_bytes()
-    release = (Path(__file__).resolve().parents[3] / 'VERSION').read_text(encoding='ascii').strip()
+    if release is None:
+        release = (Path(__file__).resolve().parents[3] / 'VERSION').read_text(encoding='ascii').strip()
+    if not isinstance(release, str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', release):
+        raise Rejected('A numbered Proof2Game release is required for the game runtime.')
     for name in ['index.html', *BROWSER_FILES]:
         text = assets[name].decode('utf-8')
         for dependency in BROWSER_FILES:
@@ -734,8 +749,6 @@ def export_pages(output, game, content, script, verify_delivery, alignment=None)
 
 def export(main, output, approval=None, source_bindings=None, references_dir=None, translation=None,
            model=TUTOR_MODEL, reasoning=TUTOR_REASONING, *, paper=None, reference_pages=None):
-    if sys.platform != 'darwin':
-        raise Rejected('Proof2Game generation is supported on macOS.')
     if model != TUTOR_MODEL:
         raise Rejected(f'Browser games use the {TUTOR_MODEL} tutor model.')
     output = Path(output).resolve()
@@ -782,19 +795,50 @@ def export(main, output, approval=None, source_bindings=None, references_dir=Non
     return dict(result, distribution='pages', published=False, artifact_sha256=site_digest(site_inventory(output)))
 
 
+def package_website(site, output):
+    site = Path(site).resolve(strict=True)
+    output = Path(output).absolute()
+    if (output.suffix.lower() != '.zip' or output.exists() or output.resolve().is_relative_to(site)):
+        raise Rejected('Choose a new .zip path outside the checked website directory.')
+    manifest = json.loads((site / 'proof2game.json').read_text(encoding='utf-8'))
+    if manifest['launch_mode'] != 'browser':
+        raise Rejected('A deployable website package needs the browser game runtime.')
+    assets = browser_assets(manifest['connector'])
+    inventory = site_inventory(site)
+    if not all(name in inventory and sha(payload) == inventory[name]['sha256'] for name, payload in assets.items()):
+        raise Rejected('The website runtime changed since export.')
+    if {name: entry for name, entry in inventory.items()
+        if name not in assets and name != 'proof2game.json'} != manifest['files']:
+        raise Rejected('The website files differ from their export manifest.')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.proof2game-site-', dir=output.parent) as temporary:
+        staged = Path(temporary) / 'site.zip'
+        with ZipFile(staged, 'w', compression=ZIP_DEFLATED) as archive:
+            for name, entry in inventory.items():
+                payload = (site / name).read_bytes()
+                if sha(payload) != entry['sha256']:
+                    raise Rejected('A website file changed during packaging: ' + name)
+                archive.writestr(name, payload)
+        os.link(staged, output)
+    return dict(ok=True, archive=str(output), archive_sha256=sha(output.read_bytes()),
+                artifact_sha256=site_digest(inventory), published=False)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--main', required=True)
+    p.add_argument('--main')
     p.add_argument('--output')
     p.add_argument('--approval', help='Delivery certificate (default: approval.json beside the verified script).')
     p.add_argument('--references', help='The project references/ directory.')
     p.add_argument('--source-bindings', help='JSON records for the exact selected citation versions and page locations.')
     p.add_argument('--reference-pages', type=Path,
-                   help='A JSON object of citation keys with added context or link-only physical pages.')
+                   help='Citation plans with fragment receipts, context pages and link-only pages.')
     p.add_argument('--tutor-model', default=TUTOR_MODEL, help='The player tutor model.')
     p.add_argument('--tutor-reasoning', default=TUTOR_REASONING, choices=('low', 'medium', 'high', 'xhigh', 'max', 'ultra'))
     p.add_argument('--translation', help='Complete Chinese translation JSON from the mathematics translator.')
     action = p.add_mutually_exclusive_group()
+    action.add_argument('--package-website', type=Path, metavar='SITE',
+                        help='Write a ZIP of a checked website to --output.')
     p.add_argument('--pages', action='store_true', help=argparse.SUPPRESS)
     p.add_argument('--paper-metadata', help='Exact original title, authors, version and original SHA-256 (public projects).')
     action.add_argument('--check', action='store_true', help='Read-only eligibility check; no website.')
@@ -802,7 +846,13 @@ def main():
                         help='Print the eligible snapshot’s translation input JSON without generating a website.')
     args = p.parse_args()
     try:
-        if args.prepare_translation:
+        if args.package_website:
+            if not args.output:
+                p.error('--output is required to package the website')
+            result = package_website(args.package_website, args.output)
+        elif not args.main:
+            p.error('--main is required for export and snapshot checks')
+        elif args.prepare_translation:
             clean, full, _, _, _ = eligibility(args.main, args.approval)
             files = resource_closure(args.main, full)
             result = translation_input(clean['snapshot_digest'], files)
@@ -817,14 +867,20 @@ def main():
             if not args.translation:
                 p.error('--translation is required to export a game')
             translation = json.loads(Path(args.translation).read_text(encoding='utf-8'))
+            plans = None
+            if args.reference_pages:
+                plans = json.loads(args.reference_pages.read_text(encoding='utf-8'))
+                if isinstance(plans, dict):
+                    for plan in plans.values():
+                        if isinstance(plan, dict) and isinstance(plan.get('clip_receipt'), str):
+                            plan['clip_receipt'] = str(args.reference_pages.resolve().parent / plan['clip_receipt'])
             result = export(args.main, args.output, args.approval, args.source_bindings,
                             args.references, translation, args.tutor_model, args.tutor_reasoning,
                             paper=json.loads(Path(args.paper_metadata).read_text(encoding='utf-8'))
                             if args.paper_metadata else None,
-                            reference_pages=json.loads(args.reference_pages.read_text(encoding='utf-8'))
-                            if args.reference_pages else None)
+                            reference_pages=plans)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-    except (Rejected, manuscript.Invalid, OSError, ValueError) as exc:
+    except (Rejected, manuscript.Invalid, OSError, ValueError, KeyError, TypeError) as exc:
         print(json.dumps(dict(ok=False, error=str(exc)), ensure_ascii=False))
         raise SystemExit(2)
 

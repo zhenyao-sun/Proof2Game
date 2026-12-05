@@ -12,7 +12,6 @@ import tempfile
 
 UPSTREAM = "https://github.com/zhenyao-sun/Proof2Game.git"
 LEGACY_UPSTREAM = "https://github.com/zhenyao-sun/MathGrove.git"
-CACHE = Path.home() / "Library/Application Support/Proof2Game/releases"
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 OID = re.compile(r"[0-9a-f]{40}\Z")
 OFFLINE_ERRORS = (
@@ -138,11 +137,19 @@ def check(repo, local_commit=None):
     return {"status": "current", "installed": installed}
 
 
-def apply(repo, tag, commit, cache=CACHE, *, local_commit=None):
+def release_cache(repo):
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/Proof2Game/releases"
+    # An update stays with the Cloud installation and needs no home-directory writes.
+    return Path(repo).resolve().parent
+
+
+def apply(repo, tag, commit, cache=None, *, local_commit=None):
     installed = verify(repo, local_commit)
     proposed = advertised_update(installed, remote_tags())
     if proposed != {"tag": tag, "commit": commit}:
         raise ReleaseError("The upstream candidate changed. Check again before asking for approval.")
+    cache = release_cache(repo) if cache is None else Path(cache)
     cache.mkdir(parents=True, exist_ok=True)
     destination = cache / tag
     if destination.is_symlink():
@@ -176,14 +183,13 @@ def main():
         command.add_argument("--local-commit", help="Exact previously selected local hotfix commit")
     update.add_argument("--tag", required=True)
     update.add_argument("--commit", required=True)
+    update.add_argument("--cache", type=Path, help="Writable directory for versioned checkouts.")
     args = parser.parse_args()
     try:
-        if sys.platform != "darwin":
-            raise ReleaseError("Proof2Game requires macOS")
         if args.command == "apply":
             if not OID.fullmatch(args.commit):
                 raise ReleaseError("Invalid approved commit")
-            result = apply(root, args.tag, args.commit, local_commit=args.local_commit)
+            result = apply(root, args.tag, args.commit, args.cache, local_commit=args.local_commit)
         elif args.command == "check":
             result = check(root, args.local_commit)
         else:

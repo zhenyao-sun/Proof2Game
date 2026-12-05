@@ -8,13 +8,15 @@ Give Proof2Game a paper, a draft, or your math notes. Independent Codex agents r
 
 ## Quick start
 
-**Copy the entire block into ChatGPT Desktop or Codex on your Mac.**
+**Copy the block into a Codex Cloud chat or ChatGPT Desktop/Codex on your Mac.**
 
 ```text
 Set up and run Proof2Game from this repository.
 https://github.com/zhenyao-sun/Proof2Game
 
 Follow Manual setup in the repository README and load skills/proof2game/SKILL.md.
+If I upload a Proof2Game project ZIP and ask to continue, restore its checkpoint and resume its saved scope.
+Otherwise:
 Ask for my project folder and math manuscript or notes if I haven't provided them.
 Present the target theorem numbers and short statements for me to confirm.
 After I confirm, start a native Codex Goal if supported. Ask me if the host requires authorization.
@@ -29,10 +31,12 @@ You can attach a LaTeX file, Markdown notes, or a PDF, or paste an arXiv link. A
 
 | Bring | Take away |
 | --- | --- |
-| **Your unpublished work** | A verified English script and review record. On request, a shareable game or an independently written paper in PDF and LaTeX. |
-| **A public paper** | A verified script checked against the edition you chose. On request, a game or an English referee report in Markdown. |
+| **Your unpublished work** | A verified English script and review record. On request, a deployable game website ZIP or an independently written paper in PDF and LaTeX. |
+| **A public paper** | A verified script checked against the edition you chose. On request, a deployable game website ZIP or an English referee report in Markdown. |
 
 Proof2Game keeps your original and builds a separate English game script. Independent Codex reviewers check the argument, verify source citations, and judge the external theorems the proof relies on. For public papers, a separate reviewer checks the route against the exact edition you supplied. For unpublished work, the team explores whether the proof can be made simpler.
+
+To continue a project in another Cloud chat, ask the original chat for a private Proof2Game project ZIP. Upload it in the receiving chat and say “continue running” or “继续跑”. The receiving chat can belong to another account and restores the checkpoint into its own workspace. [Project package instructions](skills/proof2game/references/project-package.md)
 
 The Summary opens with one sentence stating the paper’s main contribution. The Assessment opens with the overall judgment, including the number of major issues and their collective impact when any are present. Major Issues and Minor Issues follow. Each item locates the original passage, quotes it in italics and states exactly what is wrong there and gives just enough evidence to check the diagnosis. All verbatim excerpts appear in italics, including inline quotations and quoted formulas. The authors decide how to address it. You can request a fresh report from the same approved manuscript.
 
@@ -83,7 +87,7 @@ One Codex session coordinates the work. Each specialist takes a different part o
       <p align="center"><img src="docs/agents/writer.webp" width="144" alt="A heron with a fountain pen and manuscript pages"></p>
       <strong>Writer</strong><br>
       <em>“Let's get the argument onto the page.”</em><br>
-      For an unpublished paper, a fresh GPT‑6.2 Astra Ultra session reads the verified game-script materials and all feedback, then chooses the results, proofs and presentation. For public work, Writer prepares a referee report.
+      For an unpublished paper, a fresh Writer session reads the verified game-script materials and all feedback, then chooses the results, proofs and presentation. The requested configuration is GPT‑6.2 Astra Ultra. For public work, Writer prepares a referee report.
     </td>
     <td width="50%" valign="top">
       <p align="center"><img src="docs/agents/tutor.webp" width="144" alt="A tortoise teaching with a chalkboard"></p>
@@ -118,15 +122,22 @@ Tell Proof2Game which draft to revise and share your feedback. For example, “R
 
 ## Manual setup
 
-Use macOS with ChatGPT Desktop or Codex, local terminal access and independent agent sessions. Verification creates a native Codex Goal by default where supported. The local ledger can track verification when Goal capability is unavailable or the user declines it. Proof2Game uses Git and Python 3.11 or later. Use Pandoc for checking Markdown referee reports, Poppler for PDF intake, TeX Live or MacTeX for compilation, and Node.js 22 or later for authoring checks. Players read in a browser and use a personal DeepSeek API key to ask questions. The PDF navigation check uses `pdftotext` or `pypdf`. Revision comparisons use `PyMuPDF>=1.24.11,<2` to check the compiled output. Automatic markup also uses `latexdiff` in the coordinator’s TeX environment.
+Use Codex Cloud or ChatGPT Desktop/Codex on macOS, with terminal access and independent agent sessions. Verification creates a native Codex Goal by default where supported. The project ledger can track verification when Goal capability is unavailable or the user declines it. In Cloud, the coordinator actually attempts each requested worker model and effort before choosing a comparable available substitute. [Worker launch procedure](skills/proof2game/references/workers.md#launch-models-in-codex-cloud)
+
+Proof2Game uses Git and Python 3.11 or later. Use Pandoc for Markdown referee reports, Poppler for PDF intake, TeX Live or MacTeX for compilation, and Node.js 22 or later for game checks. The PDF navigation check uses `pdftotext` or `pypdf`. Revision comparisons use `PyMuPDF>=1.24.11,<2` and automatic markup uses `latexdiff`. Players use a browser and a personal DeepSeek API key for questions.
 
 If you already have a verified release checkout, use it and let Proof2Game check for updates. For a fresh setup, run:
 
 ```sh
-proof2game_releases="$HOME/Library/Application Support/Proof2Game/releases"
+if [ "$(uname -s)" = Darwin ]; then
+  proof2game_releases="$HOME/Library/Application Support/Proof2Game/releases"
+else
+  # Run from a writable Codex Cloud workspace directory.
+  proof2game_releases="$PWD/proof2game-releases"
+fi
 mkdir -p "$proof2game_releases"
-git clone --depth 1 --branch v0.11.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.11.0"
-python3 "$proof2game_releases/v0.11.0/skills/proof2game/scripts/release.py" verify
+git clone --depth 1 --branch v0.12.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.12.0"
+python3 "$proof2game_releases/v0.12.0/skills/proof2game/scripts/release.py" verify
 ```
 
 Load the skill at the `entrypoint` returned by the verifier. You can start guided verification, verify an existing script, request a game or Writer output, ingest a PDF reference, or request a refactor. [Skill documentation](skills/proof2game/SKILL.md)
