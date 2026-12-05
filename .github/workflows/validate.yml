@@ -35,7 +35,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends poppler-utils pandoc latexmk latexdiff \
-            texlive-latex-extra texlive-fonts-recommended texlive-publishers
+            texlive-latex-extra texlive-fonts-recommended texlive-publishers texlive-bibtex-extra
+          kpsewhich amsrefs.sty
       - run: python3 -m pip install "PyMuPDF>=1.24.11,<2"
       - name: Install browsers for the exported game
         run: |

@@ -124,7 +124,7 @@ Tell Proof2Game which draft to revise and share your feedback. For example, “R
 
 Use Codex Cloud or ChatGPT Desktop/Codex on macOS, with terminal access and independent agent sessions. Verification creates a native Codex Goal by default where supported. The project ledger can track verification when Goal capability is unavailable or the user declines it. In Cloud, the coordinator actually attempts each requested worker model and effort before choosing a comparable available substitute. [Worker launch procedure](skills/proof2game/references/workers.md#launch-models-in-codex-cloud)
 
-Proof2Game uses Git and Python 3.11 or later. Use Pandoc for Markdown referee reports, Poppler for PDF intake, TeX Live or MacTeX for compilation, and Node.js 22 or later for game checks. The PDF navigation check uses `pdftotext` or `pypdf`. Revision comparisons use `PyMuPDF>=1.24.11,<2` and automatic markup uses `latexdiff`. Players use a browser and a personal DeepSeek API key for questions.
+Proof2Game uses Git and Python 3.11 or later. Use Pandoc for Markdown referee reports, Poppler for PDF intake, TeX Live or MacTeX for compilation, and Node.js 22 or later for game checks. Install the TeX `amsrefs` package for scripts (`texlive-bibtex-extra` on Ubuntu). The PDF navigation check uses `pdftotext` or `pypdf`. Revision comparisons use `PyMuPDF>=1.24.11,<2` and automatic markup uses `latexdiff`. Players use a browser and a personal DeepSeek API key for questions.
 
 If you already have a verified release checkout, use it and let Proof2Game check for updates. For a fresh setup, run:
 
