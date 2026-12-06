@@ -285,6 +285,109 @@ class IntakeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown project reference ID 'study'.*versioned ID"):
             intake.verify_citations(self.project, {"sources": [{"id": "study"}]})
 
+    def test_target_identity_is_not_an_external_source_but_intake_is_preserved(self):
+        pdf = self.project / "target.pdf"
+        make_pdf(pdf)
+        other = self.project / "other.pdf"
+        other.write_bytes(pdf.read_bytes() + b"\n% Synthetic different publication bytes\n")
+        target = intake.init_target(self.project, {
+            "input": str(pdf), "project_type": "public", "version": "v1",
+            "public_date": "2025-01-15", "source_url": "https://arxiv.org/abs/2501.00001v1",
+            "publication_evidence": "Synthetic version evidence",
+        })
+        target_record = Path(target["directory"], "target.json").read_bytes()
+        for name, original, source_url in (
+            ("hash-alias", pdf, "https://example.org/renamed-target"),
+            ("url-alias", other, target["source_url"]),
+            ("arxiv-alias", other, "https://export.arxiv.org/pdf/2501.00001v1.pdf"),
+        ):
+            with self.subTest(alias=name):
+                ref = intake.register_reference(self.project, {
+                    **source_data(version="v1"), "id": name, "work_key": name,
+                    "pdf": str(original), "source_url": source_url,
+                })
+                row = {"id": ref["id"], "sha256": ref["sha256"],
+                       "cited_locations_physical_pages": {"Theorem A": [1]}}
+                with self.assertRaisesRegex(ValueError, "Target input.*external"):
+                    intake.verify_citations(self.project, {"task_id": target["id"], "sources": [row]})
+                selected = {"task_id": target["id"], "work_key": name, "preferred_version": "v1"}
+                with self.assertRaisesRegex(ValueError, "Target input.*external"):
+                    intake.choose_source(self.project, selected)
+                self.assertEqual(intake.choose_source(self.project, {**selected, "for_use": False})["state"], "ready")
+                self.assertEqual(intake.checked_record(self.project, "reference", name)["sha256"], ref["sha256"])
+        independent = intake.register_reference(self.project, {
+            **source_data(version="v1"), "id": "independent", "work_key": "independent", "pdf": str(other),
+            "source_url": "https://arxiv.org/abs/2501.00002v1",
+        })
+        row = {"id": independent["id"], "sha256": independent["sha256"],
+               "cited_locations_physical_pages": {"Theorem A": [1]}}
+        self.assertEqual(len(intake.verify_citations(self.project, {"task_id": target["id"], "sources": [row]})["sources"]), 1)
+        self.assertEqual(Path(target["directory"], "target.json").read_bytes(), target_record)
+
+    def test_unpublished_target_bytes_cannot_be_laundered_as_a_public_reference(self):
+        pdf = self.project / "private-target.pdf"
+        make_pdf(pdf)
+        target = intake.init_target(self.project, {"input": str(pdf), "project_type": "unpublished"})
+        ref = intake.register_reference(self.project, {**source_data(), "pdf": str(pdf)})
+        with self.assertRaisesRegex(ValueError, "Target input.*external"):
+            intake.verify_citations(self.project, {"task_id": target["id"], "sources": [{
+                "id": ref["id"], "sha256": ref["sha256"], "cited_locations_physical_pages": {"Theorem A": [1]},
+            }]})
+
+    def test_earlier_work_verified_relations_and_lean_authority_are_excluded(self):
+        target = self.target(version="v2")
+        path = Path(target["directory"], "target.json")
+        metadata = intake.read_json(path)
+        metadata["source_url"] = "https://arxiv.org/abs/2501.00001v2"
+        intake.write_json(path, metadata)
+        pdf = self.project / "synthetic-reference.pdf"
+        make_pdf(pdf)
+        cases = [
+            {"source_url": "https://export.arxiv.org/pdf/2501.00001v1.pdf"},
+            {"source_url": metadata["source_url"]},
+            *[{"target_relation": {"target_id": target["id"], "kind": kind,
+                                   "evidence": "Synthetic verified identity, supplied record section 1"}}
+              for kind in ("supplied-input", "same-work", "companion-formalization")],
+            {"source_kind": "lean-formalization"},
+        ]
+        for n, fields in enumerate(cases):
+            with self.subTest(fields=fields):
+                ref = intake.register_reference(self.project, {
+                    **source_data("2024-01-01", version="v1"), "id": f"excluded-{n}",
+                    "work_key": f"excluded-{n}", "pdf": str(pdf), **fields,
+                })
+                row = {"id": ref["id"], "sha256": ref["sha256"],
+                       "cited_locations_physical_pages": {"Theorem A": [1]}}
+                with self.assertRaisesRegex(ValueError, "Target input|Lean code"):
+                    intake.verify_citations(self.project, {"task_id": target["id"], "sources": [row]})
+                selected = {"task_id": target["id"], "work_key": ref["work_key"], "preferred_version": "v1"}
+                with self.assertRaisesRegex(ValueError, "Target input|Lean code"):
+                    intake.choose_source(self.project, selected)
+                self.assertEqual(intake.choose_source(self.project, {**selected, "for_use": False})["state"], "ready")
+        ordinary = intake.register_reference(self.project, {
+            **source_data("2024-01-01"), "pdf": str(pdf), "id": "ordinary",
+            "title": "An independent mathematical paper with a Lean proof supplement",
+            "source_kind": "mathematical-publication",
+            "target_relation": {"target_id": "another-target", "kind": "same-work",
+                                "evidence": "Synthetic relation to a different task"},
+        })
+        row = {"id": ordinary["id"], "sha256": ordinary["sha256"],
+               "cited_locations_physical_pages": {"Theorem A": [1]}}
+        self.assertEqual(intake.verify_citations(self.project, {
+            "task_id": target["id"], "sources": [row],
+        })["sources"][0]["id"], "ordinary")
+        repeated = intake.register_reference(self.project, {
+            **source_data("2024-01-01"), "pdf": str(pdf), "id": "ordinary", "title": ordinary["title"],
+        })
+        self.assertEqual(repeated["source_kind"], ordinary["source_kind"])
+        self.assertEqual(repeated["target_relation"], ordinary["target_relation"])
+        with self.assertRaisesRegex(ValueError, "source classification"):
+            intake.register_reference(self.project, {
+                **source_data("2024-01-01"), "pdf": str(pdf), "id": "ordinary",
+                "title": ordinary["title"], "source_kind": "lean-formalization",
+                "target_relation": ordinary["target_relation"],
+            })
+
     def test_existing_target_id_rejects_changed_source_url(self):
         first = self.target()
         request = {"id": first["id"], "input": str(self.project / "note.md"), "project_type": "public",

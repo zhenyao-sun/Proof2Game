@@ -5,7 +5,11 @@ description: Verify a supplied mathematics manuscript, draft, note, or arXiv ver
 
 # Proof2Game
 
-Preserve the original manuscript. Use Chinese with the user unless they prefer English. Write the game script and public referee reports in English.
+Preserve the exact original and provenance privately. Use Chinese with the user unless they prefer English. Write the game script and public referee reports in English.
+
+The game script presents its own Statement/Proof argument. Its body and bibliography must not cite target inputs, earlier versions or verified aliases of the same work, same-work formats, or companion formalizations of the same result. Lean code, declarations and formalizations are never script citations or proof authority. Private Lean checking is allowed. Independent eligible mathematical literature remains usable even if it also has formalized proofs. Keep required public-game title/authors/version attribution and the independent public-route comparison. Follow the source classification in [intake.md](references/intake.md).
+
+Continue automatically and keep routine progress and harmless self-recovered issues in the private record. Proactively report consequential anomalies and required decisions, and respond when asked. Send the normal final result and file links; keep simplification and rollback details in the complete private review record.
 
 ## Start or resume
 

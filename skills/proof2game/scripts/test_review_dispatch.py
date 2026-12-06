@@ -67,6 +67,19 @@ class ReviewDispatchTest(unittest.TestCase):
         self.assertNotIn("Decide readability and presentation at this gate, not proof correctness.", math_prompt)
         self.assertIn("Check every nontrivial inference", math_prompt)
 
+    def test_source_authority_policy_keeps_target_context_out_of_ordinary_review(self):
+        packet = review_dispatch.build_packet(self.main, self.action("main", "sources"), cutoff=CUTOFF)
+        prompt = review_dispatch.worker_prompt(packet, self.scratch / "gate.json", "sha256")
+        for rule in ("earlier versions", "companion formalizations", "Lean code", "Judge actual semantic use",
+                     "not excluded merely because it also has formalized proofs", "grants no access to target inputs"):
+            self.assertIn(rule, prompt)
+        self.assertNotIn("TARGET_FILE_CANARY", json.dumps(packet))
+        for gate in ("self_contained", "mathematics"):
+            blind = review_dispatch.build_packet(self.main, self.action("main", gate), cutoff=CUTOFF)
+            self.assertTrue(blind["source_blind"])
+            self.assertNotIn("source_kind", blind)
+            self.assertNotIn("target_relation", blind)
+
     def test_proof_can_use_hypotheses_from_its_paired_statement(self):
         for gate in ("self_contained", "mathematics"):
             with self.subTest(gate=gate):

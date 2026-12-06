@@ -136,8 +136,8 @@ else
   proof2game_releases="$PWD/proof2game-releases"
 fi
 mkdir -p "$proof2game_releases"
-git clone --depth 1 --branch v0.12.0 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.12.0"
-python3 "$proof2game_releases/v0.12.0/skills/proof2game/scripts/release.py" verify
+git clone --depth 1 --branch v0.12.1 https://github.com/zhenyao-sun/Proof2Game.git "$proof2game_releases/v0.12.1"
+python3 "$proof2game_releases/v0.12.1/skills/proof2game/scripts/release.py" verify
 ```
 
 Load the skill at the `entrypoint` returned by the verifier. You can start guided verification, verify an existing script, request a game or Writer output, ingest a PDF reference, or request a refactor. [Skill documentation](skills/proof2game/SKILL.md)

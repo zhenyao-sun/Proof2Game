@@ -23,7 +23,15 @@ COMMON = {
         "an otherwise unstated interface."
     ),
     "sources": (
-        "Check for concrete external sources used by this component. The referenced_interface_owners field records "
+        "Check for concrete external sources used by this component. Supplied target inputs must not be cited in "
+        "the game script body or bibliography or used as external proof authority, including earlier versions, "
+        "same-work formats, verified aliases and companion formalizations of the same result. Lean code, declarations "
+        "and formalizations are never script citations or proof authority; private checking is allowed. Judge actual "
+        "semantic use and verified identity relations independently; missing runtime annotations do not establish eligibility. "
+        "An independent mathematical publication is not excluded merely because it also has formalized proofs. "
+        "Retain provenance privately. Internal "
+        "Statement/Proof references and separately selected eligible third-party publications remain valid. "
+        "This rule grants no access to target inputs. The referenced_interface_owners field records "
         "structural owners only (not safety judgments): a Statement with its own paired Proof is a local proof obligation; "
         "a Convention-owned label may denote an external interface, which you must judge from the supplied text. "
         "Manuscript-local references do not require an "

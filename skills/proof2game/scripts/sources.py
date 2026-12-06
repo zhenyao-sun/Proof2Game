@@ -79,6 +79,20 @@ def candidate(row, *, work=None):
         "source_url": url(row.get("source_url"), "version URL"),
         "publication_evidence": require_text(row, "publication_evidence"),
     }
+    if "source_kind" in row:
+        if row["source_kind"] not in ("mathematical-publication", "lean-formalization"):
+            raise ValueError("source_kind must classify the cited authority, not tools used by its authors.")
+        value["source_kind"] = row["source_kind"]
+    if "target_relation" in row:
+        relation = row["target_relation"]
+        if not isinstance(relation, dict) or relation.get("kind") not in (
+            "supplied-input", "same-work", "companion-formalization",
+        ):
+            raise ValueError("Record a verified target relation and its evidence.")
+        value["target_relation"] = {
+            "target_id": identifier(require_text(relation, "target_id")),
+            "kind": relation["kind"], "evidence": require_text(relation, "evidence"),
+        }
     if row.get("doi") is not None:
         doi = require_text(row, "doi")
         if not re.fullmatch(r"10[.][0-9]{4,9}/[^\s]+", doi):
