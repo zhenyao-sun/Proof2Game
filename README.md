@@ -36,6 +36,8 @@ You can attach a LaTeX file, Markdown notes, or a PDF, or paste an arXiv link. A
 
 Proof2Game keeps your original and builds a separate English game script. Independent Codex reviewers check the argument, verify source citations, and judge the external theorems the proof relies on. For public papers, a separate reviewer checks the route against the exact edition you supplied. For unpublished work, the team explores whether the proof can be made simpler.
 
+For Lean formalization, bring the verified script and its review record to the separately maintained [Proof2Lean](https://github.com/zhenyao-sun/Proof2Lean) project.
+
 To continue a project in another Cloud chat, ask the original chat for a private Proof2Game project ZIP. Upload it in the receiving chat and say “continue running” or “继续跑”. The receiving chat can belong to another account and restores the checkpoint into its own workspace. [Project package instructions](skills/proof2game/references/project-package.md)
 
 The Summary opens with one sentence stating the paper’s main contribution. The Assessment opens with the overall judgment, including the number of major issues and their collective impact when any are present. Major Issues and Minor Issues follow. Each item locates the original passage, quotes it in italics and states exactly what is wrong there and gives just enough evidence to check the diagnosis. All verbatim excerpts appear in italics, including inline quotations and quoted formulas. The authors decide how to address it. You can request a fresh report from the same approved manuscript.
