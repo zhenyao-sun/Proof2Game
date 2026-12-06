@@ -113,3 +113,7 @@ Mathematical and route verdicts come from the verification workflow.
   referee Writer when applicable. For an unpublished paper, provide it as part of
   the [Writer's verified script materials](writer.md#complete-paper).
   The game website links to the DOI or stable official record of each cited edition.
+
+## Proof authority and provenance
+
+Rewrite the target mathematics as the script's own Statement/Proof argument, independently reviewed. Do not cite target inputs in the script body or bibliography, including earlier versions, same-work formats, verified aliases and companion formalizations of the same result. Do not cite Lean code, declarations or formalizations or use them as proof authority. Private Lean checks are allowed; present the mathematical argument itself. Internal component references and independent eligible mathematical publications remain valid, including publications whose results also have Lean proofs. Preserve exact originals and provenance privately. Required public-game landing-page title, authors and version and the independent public-route comparison remain available.

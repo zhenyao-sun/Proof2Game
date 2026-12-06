@@ -907,6 +907,46 @@ class Ledger(unittest.TestCase):
         self.result(action, "pass", theorems=[])
         self.assertEqual(self.action(component="setting")["gate"], "reuse")
 
+    def test_source_gate_rejects_target_alias_and_keeps_third_party_and_route(self):
+        pdf = self.project / "synthetic-target.pdf"
+        make_pdf(pdf)
+        target = intake.init_target(self.project, {
+            "input": str(pdf), "project_type": "public", "id": "synthetic-target",
+            "version": "v1", "public_date": "2023-01-01",
+            "source_url": "https://example.org/target/v1",
+            "publication_evidence": "Synthetic target version record",
+        })
+        previous = self.task
+        self.task = Path(target["directory"])
+        shutil.copyfile(previous / "main.tex", self.task / "main.tex")
+        shutil.copytree(previous / "components", self.task / "components")
+        self.data = state.transact(self.task, {
+            "op": "init", "entry": "verify", "host": "codex-cloud", "tool_release": "fixture-release",
+            "coordinator": {"session": "synthetic-main", "model": "observed-main", "effort": "medium",
+                            "evidence": "Synthetic host metadata"},
+            "scope": self.scope(), "goal_fallback": {"reason": "unavailable", "evidence": "Synthetic host"},
+        })
+        alias = intake.register_reference(self.project, {
+            **source_data("2023-01-01", version="v1"), "id": "target-alias", "work_key": "alias",
+            "pdf": str(pdf), "source_url": target["source_url"],
+        })
+        self.change("advance")
+        gate = self.bind(self.until_gate("setting", "sources"))
+        before = (self.task / "state.json").read_bytes()
+        with self.assertRaisesRegex(ValueError, "[Tt]arget input.*external"):
+            self.result(gate, "pass", sources=[self.source_row(alias)])
+        self.assertEqual((self.task / "state.json").read_bytes(), before)
+        self.assertEqual(intake.checked_record(self.project, "target", target["id"])["sha256"], target["sha256"])
+        third_party = self.project / "third-party.pdf"
+        third_party.write_bytes(pdf.read_bytes() + b"\n% Synthetic independent publication\n")
+        reference = intake.register_reference(self.project, {
+            **source_data("2022-01-01"), "pdf": str(third_party),
+        })
+        self.result(gate, "pass", sources=[self.source_row(reference)])
+        self.assertEqual(self.action(component="setting")["gate"], state.EXTERNAL_THEOREM_GATE)
+        self.assertEqual(self.evaluate(), "route")
+        self.assertEqual(self.action(role="public_route")["cutoff"], target["cutoff"])
+
     def test_upgrade_of_legacy_delivery_runs_only_the_new_gate_and_retains_old_approval(self):
         self.init("guided", "public", legacy=True)
         reference = self.reference()

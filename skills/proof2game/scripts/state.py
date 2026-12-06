@@ -617,6 +617,7 @@ def resolve_source(task, state, request):
         resolution["user_confirmation"] = user_confirmation
     if status == "available":
         reference = intake.checked_record(task.parent.parent, "reference", evidence(request.get("reference_id")))
+        intake.check_external_reference(state["target"], reference)
         cutoff = state["target"].get("cutoff")
         require(not cutoff or intake.published_by(reference["public_date"], cutoff),
                 "source needs an eligible version before resuming")

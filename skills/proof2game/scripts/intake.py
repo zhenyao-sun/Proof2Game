@@ -285,6 +285,9 @@ def register_reference(project, request):
         for field in ("citation_key", "version", "edition", "public_date", "sha256", "source_url"):
             if old[field] != metadata[field]:
                 raise ValueError("This reference ID already names a different original, version, or source.")
+        for field in ("source_kind", "target_relation"):
+            if old.get(field) != metadata.get(field):
+                raise ValueError("Preserve the reference's source classification; register a distinct record for new evidence.")
         return public_record(record, old)
     def place_reference(destination):
         store_original(path, destination / original.name, sha)
@@ -457,8 +460,36 @@ def checked_locations(value, page_count):
     return locators
 
 
+def check_external_reference(target, reference):
+    """Exclude only identities established by the active target's saved intake."""
+    if reference.get("source_kind") == "lean-formalization":
+        raise ValueError("Lean code, declarations and formalizations cannot be cited as game-script proof authority.")
+    if target is None:
+        return
+    relation = reference.get("target_relation") or {}
+    same_work = relation.get("target_id") == target["id"]
+    same_bytes = reference.get("sha256") == target["sha256"]
+    target_url = target.get("source_url")
+    reference_url = reference.get("source_url")
+    same_work |= bool(target_url and target_url == reference_url)
+    if target_url and reference_url:
+        try:
+            original = arxiv_link(target_url)
+            cited = arxiv_link(reference_url)
+        except ValueError:
+            pass
+        else:
+            # Earlier versions and supported formats of the same arXiv work are
+            # still target inputs. Other scholarly aliases require verified evidence.
+            same_work |= original["arxiv_id"] == cited["arxiv_id"]
+    if same_bytes or same_work:
+        raise ValueError("Target input cannot be cited as an external source; "
+                         "use internal Statement/Proof interfaces or an independent eligible publication.")
+
+
 def verify_citations(project, request):
     cutoff = cutoff_for(project, request)
+    target = checked_record(project, "target", request["task_id"]) if request.get("task_id") else None
     entries = request.get("sources")
     if not isinstance(entries, list):
         raise ValueError("Provide the sources list; use [] when no source is used.")
@@ -473,6 +504,7 @@ def verify_citations(project, request):
                 f"Unknown project reference ID {ref_id!r}. Use the exact registered publication's "
                 "versioned ID from references/<id>/source.json."
             ) from exc
+        check_external_reference(target, value)
         if cutoff and not published_by(value["public_date"], cutoff):
             raise ValueError(f"{ref_id} was published after the target version cutoff ({cutoff}) "
                              "or its recorded date does not establish eligibility.")
@@ -574,6 +606,9 @@ def choose_source(project, request):
     result = select_source(request, local, cutoff, evidence, unavailable)
     if result["state"] in ("check_result", "ready"):
         ref = checked_record(project, "reference", result["source"]["id"])
+        if request.get("for_use", True):
+            target = checked_record(project, "target", request["task_id"]) if request.get("task_id") else None
+            check_external_reference(target, ref)
         result["source"].update(public_record(record_path(project, "reference", ref["id"]), ref))
     return result
 
