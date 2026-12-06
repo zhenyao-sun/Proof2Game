@@ -376,6 +376,11 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(intake.verify_citations(self.project, {
             "task_id": target["id"], "sources": [row],
         })["sources"][0]["id"], "ordinary")
+        repeated = intake.register_reference(self.project, {
+            **source_data("2024-01-01"), "pdf": str(pdf), "id": "ordinary", "title": ordinary["title"],
+        })
+        self.assertEqual(repeated["source_kind"], ordinary["source_kind"])
+        self.assertEqual(repeated["target_relation"], ordinary["target_relation"])
         with self.assertRaisesRegex(ValueError, "source classification"):
             intake.register_reference(self.project, {
                 **source_data("2024-01-01"), "pdf": str(pdf), "id": "ordinary",

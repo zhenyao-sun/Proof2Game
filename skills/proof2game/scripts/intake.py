@@ -286,7 +286,7 @@ def register_reference(project, request):
             if old[field] != metadata[field]:
                 raise ValueError("This reference ID already names a different original, version, or source.")
         for field in ("source_kind", "target_relation"):
-            if old.get(field) != metadata.get(field):
+            if field in request and old.get(field) != metadata.get(field):
                 raise ValueError("Preserve the reference's source classification; register a distinct record for new evidence.")
         return public_record(record, old)
     def place_reference(destination):
