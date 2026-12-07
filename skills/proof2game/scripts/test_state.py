@@ -1434,6 +1434,13 @@ class Ledger(unittest.TestCase):
         self.assertEqual(self.change("advance")["phase"], "complete")
 
     def test_private_simplification_failure_rolls_back_and_retains_round_counts(self):
+        self.assert_private_simplification_rollback()
+
+    def test_rollback_keeps_review_evidence_at_recorded_path(self):
+        with patch.object(state, "compile_script", return_value={"navigation_numbers": {}}):
+            self.assert_private_simplification_rollback(add_evidence=True)
+
+    def assert_private_simplification_rollback(self, *, add_evidence=False):
         self.init()
         self.assertEqual(self.evaluate(), "route")
         self.result(self.action(role="simplification"), "simplify", plan="Synthetic simplification.")
@@ -1446,7 +1453,24 @@ class Ledger(unittest.TestCase):
                     target_meaning_evidence="same target and context")
         self.assertEqual(self.evaluate(), "compare")
         self.result(self.action(role="simplification"), "worse")
-        self.change("rollback", evidence="fixture restored baseline route")
+        if add_evidence:
+            comparison_path = "review-evidence/attempt-1/candidate.pdf"
+            comparison = self.task / comparison_path
+            comparison.parent.mkdir(parents=True)
+            comparison.write_bytes(b"synthetic immutable comparison PDF bytes")
+            digest = state.file_digest(comparison)
+            # Same basename below a real asset directory is not reserved.
+            discarded_path = "figures/review-evidence/route-only.csv"
+            discarded_asset = self.task / discarded_path
+            discarded_asset.parent.mkdir(parents=True)
+            discarded_asset.write_bytes(b"discarded script asset")
+        self.change("rollback", evidence=comparison_path if add_evidence else "fixture restored baseline route")
+        if add_evidence:
+            self.assertEqual(state.file_digest(comparison), digest)
+            self.assertNotIn(comparison_path, state.live_files(self.task, self.data["state"]["target"]))
+            self.assertFalse(discarded_asset.exists())
+            archived = list((self.task / "staging" / ".discarded").glob(f"*/{discarded_path}"))
+            self.assertEqual([path.read_bytes() for path in archived], [b"discarded script asset"])
         self.assertEqual(state.file_digest(self.task / "components" / "main-proof.tex"), baseline)
         self.assertGreater(self.data["state"]["counters"]["rounds"], initial_rounds)
         self.assertEqual(self.evaluate(), "route")

@@ -179,6 +179,10 @@ project. `checkpoint` records an additional baseline if needed. When the phase i
 `rollback`, call `rollback` with evidence of the failed attempt. It restores recorded
 resource bytes and effective classifications without pruning the audit trail. New files
 from a discarded route are archived. All counters and attempted-route records survive.
+Put private comparison snapshots and render evidence under the task's top-level
+`review-evidence/` directory and record their exact paths. That directory is not a
+script asset, so rollback leaves its bytes and paths intact. It is for evidence,
+not for assets included in the live or staged TeX.
 
 If an application or rollback is interrupted, `recover` resumes its journal only from
 the bound old or already applied bytes. It stops on unrelated external changes. If status

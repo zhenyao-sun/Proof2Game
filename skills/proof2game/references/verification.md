@@ -54,7 +54,7 @@ Prevent unauthorized changes to a target's mathematical meaning, including via c
 
 ## Final route assessment
 
-Bind each assessment to the same script and resource version as the successful mathematical review. Before each internal refactor, save a named local Git checkpoint containing that route and its recoverable research state. Keep findings, counters, attempts and comparisons when rolling back. Restore the applicable workflow-managed draft and matching effective review state. Preserve unrelated user work, original input, and history rather than resetting an entire checkout.
+Bind each assessment to the same script and resource version as the successful mathematical review. Before each internal refactor, save a named local Git checkpoint containing that route and its recoverable research state. Keep findings, counters, attempts and comparisons when rolling back. Put comparison snapshots and render evidence under the task's top-level `review-evidence/` directory so recorded paths survive rollback. Restore the applicable workflow-managed draft and matching effective review state. Preserve unrelated user work, original input, and history rather than resetting an entire checkout.
 
 ### Own unpublished mathematics
 
