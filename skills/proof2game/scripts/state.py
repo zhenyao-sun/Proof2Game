@@ -27,6 +27,7 @@ THEOREM_DEFECTS = ("counterexample", "proof-error")
 STATE_FILE = "state.json"
 JOURNAL_FILE = "state.pending.json"
 PACKAGE_RECEIPT = ".proof2game-import.json"
+REVIEW_EVIDENCE_DIR = "review-evidence"
 SCRIPT_SUFFIXES = {
     ".tex", ".sty", ".cls", ".def", ".cfg", ".clo", ".bib", ".bst", ".png", ".jpg",
     ".jpeg", ".svg", ".eps", ".pdf", ".ttf", ".otf", ".csv", ".dat", ".tikz",
@@ -1093,7 +1094,10 @@ def finish_route(state):
 def script_files(root, excluded=()):
     files = {}
     for current, dirs, names in os.walk(root):
-        dirs[:] = sorted(name for name in dirs if name not in RESERVED_DIRS and not name.startswith("."))
+        # Review evidence may itself contain TeX and PDF, but is not part of
+        # the live or staged manuscript tree. Reserve only the top-level path.
+        excluded_dirs = RESERVED_DIRS | {REVIEW_EVIDENCE_DIR} if Path(current) == root else RESERVED_DIRS
+        dirs[:] = sorted(name for name in dirs if name not in excluded_dirs and not name.startswith("."))
         for name in sorted(names):
             path = Path(current) / name
             relative = str(path.relative_to(root))
